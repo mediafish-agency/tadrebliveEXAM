@@ -10,25 +10,29 @@ gantt
   axisFormat  W%W
   section Odoo / Moodle
   M0 security fixes            :m0, 2027-01-04, 15d
-  mf_lms_exam_web module       :odm, after m0, 10d
+  mf_lms_exam_web module       :odm, after m0, 7d
   section Web
   M1 foundations               :m1, 2027-01-04, 10d
-  M2 identity                  :m2, after m1, 13d
-  M3 catalog + public site     :m3, after m1, 10d
+  M3 website + admin site      :m3, after m1, 20d
+  M2 identity                  :m2, after m3, 13d
   M4 cart + payments           :m4, after m2, 10d
   M5 exam player               :m5, after m3, 15d
   M6 tracking + consent        :m6, after m4, 5d
   M7 hardening + launch        :m7, after m5, 10d
 ```
 
-*The dates are placeholders from a notional 4 January 2027 start, to show order and overlap only. **MVP calendar estimate: about 11–13 weeks** from M1 start to public launch.*
+*The dates are placeholders from a notional 4 January 2027 start, to show order and overlap only. **MVP calendar estimate: about 13–15 weeks** from M1 start to public launch (was 11–13 before the admin site and editable website were added).*
+
+**Order changed 2026-12-03 (owner):** the professional public website and the admin site come first (M3), then the rest of M2.
+- **Done so far:** M1 (merged); from M2, login, the account picker, forgot password and the account page (PR #2).
+- **Still to do in M2:** registration (9 steps) and the profile, after M3.
 
 | Milestone | Scope | Acceptance criteria | Effort |
 |---|---|---|---|
 | **M0** Security fixes + production facts | S1–S8 in Odoo and MS1–MS3 in Moodle (05 §2); answers to 00 V1–V9 | Each fix has a regression test. The app's flows (register, login, forgot password, buy, quiz) pass on staging with the **unchanged app protocol**. S3 runs in log-only mode with the measured gap reported. | M (Odoo dev, about 3 wk) |
 | **M1** Foundations | Repo layout (03, D8); copy the ECMS modules with provenance; NestJS BFF skeleton; `OdooClient` (`/api/call`, callname allowlist, in-doubt handling); `MoodleClient` (REST + `token.php` + file proxy); session store; CSRF; rate limits; Caddy + systemd + `deploy.sh`; CI (lint, types, unit, build); staging deploy | `/api/health` and `/api/ready` green on staging. `deploy.sh` deploys and **rolls back** on a failed health check. CI is required on `main`. | M (2 wk) |
 | **M2** Identity | Registration 9 steps, OTP with Turnstile, login, multi-account, forgot password, change password, phones (after S3/S4), profile, logout; web device class if V1 = on | A web-registered student logs into the **app** (and vice-versa) with the same phone and password. Odoo shows **one** `mf.lms.account` and one login row. Rate limits and the generic error are proven by tests. | M (2.5 wk) |
-| **M3** Catalog + public site | `mf_lms_exam_web` fields + `get_web_catalog` + Odoo "Exam Web" menus; site-kit pages (home, category, course), JSON-LD, sitemap, OpenGraph, ar/en | An unpublished course gives 404 on page and API. Lighthouse SEO ≥ 95 and performance ≥ 90 (mobile) on 3 sample pages. A staff member publishes a course in Odoo and it appears within 60 s. | M (1.5 wk web + 2 wk Odoo) |
+| **M3** Public website + admin site | Admin accounts (password + TOTP) and the admin SPA; ECMS CMS copied for one site (pages, header/footer, media, preview, publish, history); site server at `/`; chosen courses (`web_course`) with a `courses` block and course pages; `get_web_catalog` in `mf_lms_exam_web`; first Arabic/English content; JSON-LD, sitemap, OpenGraph | exam.tadreb.live opens on the website; "Log in" leads to `/learn/login`. An admin needs password + authenticator code; every publish and course change is in `admin_audit`. A published page change and a course chosen or removed show on the site within 60 s; an unchosen course gives 404 on page and API. Public prices equal Odoo's online subscription lines. Lighthouse SEO ≥ 95 and performance ≥ 90 (mobile) on the home page and a course page. | L (about 4 wk web + 3 days Odoo) |
 | **M4** Cart + payments | Cart, checkout, Fawry hosted, refcode, wallet, activation codes, allowlisted `return_url`, polling, "activating…" state, My purchases | Each MVP rail on staging (provider sandbox) produces the same Odoo cart, receipt and Moodle enrolment as the app. Double-clicking Pay never creates two payments. After `paid` the course shows in My courses on the web, and in the app after a pull-to-refresh. | M (2 wk) |
 | **M5** Exam player | Quiz list, preflight/password, start/resume, server-time timer, autosave, navigation, submit, time-up, out-of-sequence retry, review, file proxy, "take in app" card, watermark | An attempt started on the web continues in the app with the same answers (and the reverse). Time-up on the web submits before `timeclose + graceperiodmin`. All supported qtypes pass a fixture quiz. An unsupported or app-only quiz cannot be started on the web. | L (3 wk) |
 | **M6** Tracking + consent | Consent banner; GA4; Meta Pixel + CAPI via the outbox (dedupe `event_id`); UTM/click-id first-touch; attribution written to Odoo at registration | In Meta Events Manager a test purchase shows once (browser + server deduplicated). GA4 shows the funnel `view_item → sign_up → begin_checkout → purchase`. The UTM appears on the Odoo account. Nothing fires before consent. | S (1 wk) |
@@ -70,12 +74,35 @@ gantt
 6. Device class handling: `device_id` with `platform: ''` and a browser payload (no `isVirtual`, no uuid: Odoo `_payload_is_web`), web-bind OTP screen (if V1 = on; Odoo part in `mf_lms_exam_web`).
 7. Tests: unit (validators), contract (each callname against staging), E2E (register → login on web → login via app simulator).
 
-### M3: catalog and public site
-1. Odoo `mf_lms_exam_web`: `_inherit` fields on `mf.moodle.category`, `mf.moodle.course`, `mf.moodle.course.content`; `process_get_web_catalog`; access rights; "Exam Web" menu with list and form views; tests.
-2. site-kit pages: home, category, course; price block; CTA to `/learn/register?course=…`.
-3. SEO: JSON-LD `Course` + `Offer`, `BreadcrumbList`, sitemap, canonical, hreflang, OpenGraph.
-4. Cache with version stamp; stale-if-error.
-5. Content: staff publish the launch catalog and write the SEO texts (owner task).
+### M3: public website and admin site (reordered and widened 2026-12-03)
+1. **Admin foundations:**
+   - `admin_user` and `admin_audit` tables;
+   - password + TOTP, and `npm run admin -- create|reset <email>` (copied from ECMS Pro);
+   - an admin session cookie on the admin host only, with per-IP and per-email login limits;
+   - `apps/admin` shell (Taiga, ar/en, RTL);
+   - Caddy site block for admin.exam.tadreb.live.
+2. **CMS copy (03, D10):**
+   - shared block catalog, pages and globals services, publish check, version history, preview tokens, media library;
+   - site server process (`exam-site.service`, :3101) with snapshot store, HTML cache and purge on publish;
+   - the editor and its screens in `apps/admin`;
+   - Drizzle tables and migration;
+   - provenance headers on every copied file.
+3. **Courses (03, D4):**
+   - `web_course` table;
+   - admin course picker from `get_web_catalog` (manual Moodle id until it ships);
+   - `courses` block and course page type (JSON-LD `Course` + `Offer`);
+   - one BFF check, "is this course chosen and published", that every later route (cart, My courses, exam player) calls.
+4. **Odoo `mf_lms_exam_web` v1:**
+   - `process_get_web_catalog`, read-only, reusing `_cs_serialize_price`;
+   - tests run with `--test-tags` on `m0_lms_test`;
+   - added to the BFF's callname allowlist.
+5. **First content:**
+   - home, about, contact, FAQ, 404 and 500 pages in Arabic and English, written by the team and reviewed by the owner;
+   - header, footer, SEO defaults, sitemap, canonical, hreflang, OpenGraph.
+6. **Tests:**
+   - ECMS's pure tests that come with the copied files (blocks, html, richtext, seo, site server, hostile content, image checks);
+   - admin login and TOTP integration tests;
+   - a test that an unchosen course is refused on each route.
 
 ### M4: cart and payments
 1. Odoo `mf_lms_exam_web`: allowlisted `return_url` parameter passed to the hosted rails (Fawry hosted, OPay); tests.
