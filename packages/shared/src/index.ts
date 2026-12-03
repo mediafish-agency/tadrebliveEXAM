@@ -2,3 +2,4 @@
 export * from './i18n.js';
 export * from './cms.js';
 export * from './site/index.js';
+export * from './testids.js';
