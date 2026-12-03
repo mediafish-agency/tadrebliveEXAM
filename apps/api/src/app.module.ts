@@ -11,6 +11,7 @@ import { HealthModule } from './health/health.module.js';
 import { IdentityModule } from './identity/identity.module.js';
 import { SessionModule } from './session/session.module.js';
 import { UpstreamModule } from './upstream.module.js';
+import { SitePreviewModule } from './site-preview/site-preview.module.js';
 
 /**
  * Routes are declared with full paths ('api/...') on each controller. Global guards: CSRF on every non-GET, then a
@@ -20,7 +21,7 @@ import { UpstreamModule } from './upstream.module.js';
 @Module({
   imports: [
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
-    UpstreamModule, SessionModule, HealthModule, FilesModule, IdentityModule, AdminModule, CatalogModule, CmsModule,
+    UpstreamModule, SessionModule, HealthModule, FilesModule, IdentityModule, AdminModule, CatalogModule, CmsModule, SitePreviewModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: CsrfGuard },
