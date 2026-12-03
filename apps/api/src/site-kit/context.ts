@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/src/site-kit/context.ts (commit 22554e87), changed: no plans, settings or posts; a link is never rewritten by a signup mode.
+// Copied from ECMS Pro apps/api/src/site-kit/context.ts (commit 22554e87), changed: no plans, settings or posts; a link is never rewritten by a signup mode; the chosen courses; an empty lead writes no <p>.
 /**
  * The render context of one page, and the helpers every block shares: the band a section sits on, the section head
  * (the chevron title), buttons from CMS links (localized, allowlisted), images
@@ -6,10 +6,10 @@
  */
 import { isAllowedImageSrc, type L, type Lang, type SiteLink, type SiteMediaRef } from '@exam/shared';
 import type { CspNeeds } from './csp.js';
-import { attrs, html, type HtmlValue, type SafeHtml } from './html.js';
+import { attrs, html, isSafeHtml, type HtmlValue, type SafeHtml } from './html.js';
 import { tl } from './i18n.js';
 import { numText } from './num.js';
-import type { SiteGlobalsView, SiteMediaView, SitePageView } from './types.js';
+import type { SiteCourseView, SiteGlobalsView, SiteMediaView, SitePageView } from './types.js';
 import { linkRel, localizeHref } from './url.js';
 
 /** The bands of §9.3: white and paper alternate, at most two ink bands per page. */
@@ -25,6 +25,8 @@ export interface RenderCtx {
   page: SitePageView | null;
   globals: SiteGlobalsView;
   media: ReadonlyMap<number, SiteMediaView>;
+  /** the chosen, published courses in this language, in the admin's order (the courses block); empty without the catalog */
+  courses: readonly SiteCourseView[];
   /** the product name in this language (PRODUCT_NAME) */
   product: string;
   /** what the CSP must allow (set by the blocks while rendering) */
@@ -63,6 +65,8 @@ export const titleId = (sectionId: string): string => `t-${sectionId}`;
 
 /** The chevron title + lead of a section (nothing when both are empty). */
 export function sectionHead(sectionId: string, title: string, lead: HtmlValue, o: { center?: boolean; level?: 'h1' | 'h2' } = {}): SafeHtml {
+  // numText('') is an empty SafeHtml, an object: truthy, yet nothing to show
+  if (isSafeHtml(lead) && !lead.html) lead = '';
   if (!title && !lead) return html``;
   const id = titleId(sectionId);
   const h = title

@@ -1,5 +1,6 @@
 // Copied from ECMS Pro packages/shared/src/site/blocks.ts (commit 22554e87), changed: exam's catalog (03 D10) — no product
-// drawings (mock, visual), no lead-form, pricing, blog-latest, help-search or mock-screen block; exam defaults.
+// drawings (mock, visual), no lead-form, pricing, blog-latest, help-search or mock-screen block; exam defaults; a courses
+// block (data-bound: the chosen courses).
 /**
  * The PLATFORM block catalog (docs/SAAS-DESIGN.md §1.1, §5.2): one zod schema, field UI hints and defaults per block.
  * It drives three things — the renderer's validation (site-kit), the inspector forms the Angular editor generates
@@ -109,7 +110,7 @@ export interface BlockDef<T = unknown> {
   schema: z.ZodType<T>;
   defaults: () => T;
   /** filled from live data at render time, not only from the section */
-  dataBound?: 'faq';
+  dataBound?: 'faq' | 'courses';
   /** a site-wide block (lives in a global, not in a page) */
   global?: boolean;
 }
@@ -238,6 +239,8 @@ const faqSchema = z.object({
   /** a closing link under the questions («لم تجد إجابتك؟ تواصل معنا») */
   more: noLink(),
 });
+/** The chosen, published courses (the Courses screen, in its order) as cards: the texts are the section's, the courses live. */
+const coursesSchema = z.object({ title: lText(120), subtitle: lText(300) });
 /* ------------------------------------------------------------------ list item hints */
 
 const LINK = (key: string, ar: string, en: string, extra: Partial<BlockField> = {}) => f(key, 'link', ar, en, { bilingual: true, ...extra });
@@ -444,6 +447,16 @@ export const SITE_BLOCKS = {
       LINK('more', 'رابط تحت الأسئلة', 'Link under the questions', { hint: l('مثل: لم تجد إجابتك؟ تواصل معنا', 'e.g. Didn’t find your answer? Contact us') }),
     ],
     defaults: () => ({ title: l('الأسئلة الشائعة', 'Frequently asked questions'), items: [], jsonLd: true, more: null }),
+  }),
+  courses: def({
+    type: 'courses', group: 'data', label: l('الكورسات', 'Courses'), icon: 'graduation-cap', dataBound: 'courses',
+    variants: opts(['cards', 'بطاقات', 'Cards']),
+    schema: coursesSchema,
+    fields: [
+      { ...TITLE(), hint: l('تظهر الكورسات المنشورة في شاشة «الكورسات» بترتيبها، بأسعارها من النظام', 'Shows the courses published on the Courses screen, in their order, with their prices') },
+      SUBTITLE(),
+    ],
+    defaults: () => ({ title: l('اختر الكورس المناسب لك', 'Choose your course'), subtitle: emptyL() }),
   }),
 } as const;
 

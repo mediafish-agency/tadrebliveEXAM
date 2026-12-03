@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/src/site-kit/api.ts (commit 22554e87), changed: exam (03 D10): no plans, settings, posts or campaign keys; the site key is cms/site-key.ts; renderCoursePage().
+// Copied from ECMS Pro apps/api/src/site-kit/api.ts (commit 22554e87), changed: exam (03 D10): no plans, settings, posts or campaign keys; the site key is cms/site-key.ts; renderCoursePage(); the courses for the courses block.
 /**
  * The site-kit SEAM: the only entry points of the public-site renderer. The site server (apps/api/src/site) renders
  * published pages with renderPlatformPage() and the built-in 404 / 500 with renderPlatformView(); the draft preview
@@ -47,6 +47,8 @@ interface SiteRenderBase {
   globals: SiteGlobalsView;
   /** every media row the page and the globals reference, by id (a missing id renders nothing) */
   media: ReadonlyMap<number, SiteMediaView>;
+  /** the chosen courses in `lang` (the BFF's catalog) for the courses block; omitted = none (the block is left out live) */
+  courses?: readonly SiteCourseView[];
   /** omitted = `/site.css` and `/site.js` without a version (the preview: no-store, so nothing caches them stale) */
   assets?: SiteAssetUrls;
 }
@@ -139,7 +141,7 @@ const BASE_HEADERS = { 'Content-Type': 'text/html; charset=utf-8', 'X-Content-Ty
 function contextOf(input: Omit<SiteRenderBase, 'page'> & { preview: boolean }, page: SitePageView | null): RenderCtx {
   return {
     lang: input.lang, preview: input.preview, origin: input.origin.replace(/\/+$/, ''), path: input.path, query: input.query ?? {}, page,
-    globals: input.globals, media: input.media, product: PRODUCT_NAME[input.lang], needs: {}, h1: false, jsonLd: [],
+    globals: input.globals, media: input.media, courses: input.courses ?? [], product: PRODUCT_NAME[input.lang], needs: {}, h1: false, jsonLd: [],
   };
 }
 

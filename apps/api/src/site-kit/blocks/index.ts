@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/src/site-kit/blocks/index.ts (commit 22554e87), changed: exam's blocks (no lead-form, pricing, blog-latest, help-search or mock-screen).
+// Copied from ECMS Pro apps/api/src/site-kit/blocks/index.ts (commit 22554e87), changed: exam's blocks (no lead-form, pricing, blog-latest, help-search or mock-screen; a courses block).
 /**
  * One renderer per PLATFORM block of the catalog (@ecms/shared site/blocks.ts), and the page composer: it re-validates
  * each section (parseSection), assigns the bands (§9.3: the hero on paper, the trust bar closing it on
@@ -12,7 +12,7 @@ import { tl } from '../i18n.js';
 import { numText } from '../num.js';
 import type { Band, RenderCtx } from '../context.js';
 import { renderCtaBand } from './conversion.js';
-import { renderFaq } from './data.js';
+import { renderCourses, renderFaq } from './data.js';
 import { renderFeatureBento, renderFeatureGrid, renderFeatureRows } from './features.js';
 import { renderHero } from './hero.js';
 import { renderComparison, renderImage, renderLogoStrip, renderRichText, renderVideo } from './media.js';
@@ -38,6 +38,7 @@ export const BLOCK_RENDERERS: { [K in PageBlockType]: BlockRenderer<K> } = {
   testimonials: renderTestimonials,
   'cta-band': renderCtaBand,
   faq: renderFaq,
+  courses: renderCourses,
 };
 
 /** Every page block has a renderer (the tests check it against PAGE_BLOCK_TYPES). */
@@ -117,6 +118,7 @@ export function composeSections(rawSections: readonly unknown[], ctx: RenderCtx,
     const def = SITE_BLOCKS[s.type] as BlockDef;
     if (it.kind === 'hidden') { parts.push(flagged(s.id, def.label[lang], FLAG_NOTES.hidden[lang])); continue; }
     const variant = variantOf(s);
+    const before: 'white' | 'paper' = last;
     let band: Band;
     if (isHeroLike(s)) {
       band = last = 'paper';
@@ -134,6 +136,8 @@ export function composeSections(rawSections: readonly unknown[], ctx: RenderCtx,
     try {
       const render = BLOCK_RENDERERS[s.type as PageBlockType] as BlockRenderer<SiteBlockType>;
       const out = render({ s, ctx, band, variant } as BlockArgs<SiteBlockType>);
+      // a block left out live (no course to list) keeps the white / paper alternation of the others
+      if (!out.html) last = before;
       // a block with nothing to show (an image whose media was deleted) still answers the preview's click-to-select
       parts.push(out.html || !ctx.preview ? out : flagged(s.id, def.label[lang], FLAG_NOTES.invalid[lang]));
     } catch (error) {

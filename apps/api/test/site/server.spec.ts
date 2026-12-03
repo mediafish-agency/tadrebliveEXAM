@@ -18,6 +18,7 @@ import { SITE_QUERY_TIMEOUT_MS, SITE_SESSION_OPTIONS, siteUrlConfig } from '../.
 import { SITE_ENV_KEYS, parseSiteEnv } from '../../src/site/env.js';
 import { createSiteServer, isInternalCaller } from '../../src/site/server.js';
 import { SiteStore, buildSnapshot, type SiteData, type SiteSource } from '../../src/site/store.js';
+import { newSection } from '@exam/shared';
 import { docOf, l, showcaseSections } from './fixtures.js';
 
 const ORIGIN = 'https://exam.tadreb.live';
@@ -34,7 +35,7 @@ function data(epoch: number): SiteData {
   return {
     epoch,
     pages: [
-      row(1, 'home', 'home', [hero]), row(2, 'contact', 'contact', [hero]), row(3, 'p/spring', 'landing', [hero]), row(4, 'about', 'about', [hero], ['ar']),
+      row(1, 'home', 'home', [hero, { ...newSection('courses', 'courses01'), data: { title: l('الكورسات', 'Courses'), subtitle: l('', '') } }]), row(2, 'contact', 'contact', [hero]), row(3, 'p/spring', 'landing', [hero]), row(4, 'about', 'about', [hero], ['ar']),
       row(5, '404', 'system_404', [hero]), { ...row(6, 'broken', 'standard', [hero]), doc: { sections: 'nope', seo: 7 } },
       row(7, 'courses/physics-1', 'course', [hero]),
     ],
@@ -207,6 +208,14 @@ describe('course pages /courses/<slug>', () => {
     expect(en.body).toContain('href="/learn/login"');
   });
 
+  it('a page with a courses block lists the chosen courses as cards', async () => {
+    const home = await call('/');
+    expect(home.status).toBe(200);
+    expect(home.body.match(/class="group card course-card"/g)).toHaveLength(2);
+    expect(home.body).toContain('<a href="/courses/physics-1">');
+    expect((await call('/en')).body).toContain('<a href="/en/courses/physics-1">');
+  });
+
   it('without a CMS page or a price: the header alone, no Offer', async () => {
     const r = await call('/courses/chem');
     expect(r.status).toBe(200);
@@ -227,12 +236,16 @@ describe('course pages /courses/<slug>', () => {
   it('a new catalog answer renders anew; without any catalog the page is a 503, the sitemap still lists the pages', async () => {
     catalog.at = 2;
     expect((await call('/courses/physics-1')).body).toContain('ملخص <bdi dir="ltr">2</bdi>');
+    expect((await call('/')).body).toContain('ملخص <bdi dir="ltr">2</bdi>'); // the home page's cards too
     catalog.down = true;
     try {
       const r = await call('/courses/physics-1');
       expect(r.status).toBe(503);
       expect(r.headers['retry-after']).toBe('30');
       expect(r.headers['cache-control']).toBe('no-store');
+      const home = await call('/');
+      expect(home.status).toBe(200); // the courses block is left out, the page stays
+      expect(home.body).not.toContain('course-card');
       await store.reload(); // the 500 test above broke a page of the snapshot
       const sm = await call('/sitemap.xml');
       expect(sm.status).toBe(200);

@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/web/src/site/_pages.scss (commit 22554e87), changed: no pricing, forms, consent, blog or help; the two mock-screen rules exam's frames need.
+// Copied from ECMS Pro apps/web/src/site/_pages.scss (commit 22554e87), changed: no pricing, forms, consent, blog or help; the two mock-screen rules exam's frames need; the course cards and price.
 // The rest of the public site (ECMS Pro docs/DESIGN.md §9): the page-level rules of the M1.1 mocks and everything the
 // catalog needs beyond them: the other block layouts, rich text, the system pages, the preview's flagged sections.
 // Same tokens and rules as _signal-pro.scss: logical properties only, red only for the primary CTA and the chevron.
@@ -81,6 +81,19 @@
 .band-white .group.card { background: var(--sp-paper); box-shadow: none; }
 .band-ink .group :is(h2, h3) .ico { background: var(--sp-ink-raised); color: var(--sp-on-ink); }
 .band-ink .group > p, .band-ink .group .checks { color: var(--sp-on-ink-2); }
+// course cards (the courses block): the title's link covers the card; the price closes it. No red: it is not the CTA.
+.course-card { position: relative; display: flex; flex-direction: column; transition: box-shadow var(--sp-dur) var(--sp-ease), translate var(--sp-dur) var(--sp-ease); }
+.course-card:hover { box-shadow: var(--sp-elev-2); translate: 0 -2px; }
+.course-card :is(h2, h3) a { color: inherit; text-decoration: none; }
+.course-card :is(h2, h3) a::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.course-card :is(h2, h3) a:focus-visible { outline: none; }
+.course-card:has(a:focus-visible) { outline: 2px solid var(--sp-focus); outline-offset: 2px; }
+.course-card .course-cat { font-size: var(--sp-fs-small); font-weight: 600; color: var(--sp-text-2); margin-block-end: var(--sp-2); }
+.course-card .course-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.course-card .course-price { margin-block-start: auto; padding-block-start: var(--sp-3); }
+.course-price { font-weight: 600; color: var(--sp-text); }
+.page-hero .wrap > p.course-price { color: var(--sp-text); font-size: var(--sp-fs-title); }
+.section-empty { color: var(--sp-text-2); }
 @media (max-width: 960px) { .groups, .groups.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .groups, .groups.cols-2, .groups.cols-4 { grid-template-columns: minmax(0, 1fr); } }
 
