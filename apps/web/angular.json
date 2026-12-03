@@ -71,7 +71,12 @@
               { "glob": "assets/**/*", "input": "public" },
               { "glob": "**/*", "input": "projects/admin/public" }
             ],
-            "styles": ["@taiga-ui/styles/taiga-ui-theme.less", "src/styles.scss"]
+            "styles": [
+              "@taiga-ui/styles/taiga-ui-theme.less",
+              "src/styles.scss",
+              { "input": "src/site/site.scss", "bundleName": "site", "inject": false }
+            ],
+            "scripts": [{ "input": "src/site/site.js", "bundleName": "site", "inject": false }]
           },
           "configurations": {
             "production": {
@@ -93,7 +98,7 @@
             "development": { "buildTarget": "admin:build:development" }
           },
           "defaultConfiguration": "development",
-          "options": { "proxyConfig": "proxy.conf.json", "port": 4320 }
+          "options": { "proxyConfig": "proxy.conf.json", "port": 4320, "headers": { "Access-Control-Allow-Origin": "*" } }
         }
       }
     }
