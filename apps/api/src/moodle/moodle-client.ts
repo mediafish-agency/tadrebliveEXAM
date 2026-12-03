@@ -4,6 +4,8 @@
  *   call     POST {MOODLE_URL}/webservice/rest/server.php?moodlewsrestformat=json&wsfunction=…  wstoken + params
  *            → JSON, or HTTP 200 {exception, errorcode, message}
  *   file     GET  {MOODLE_URL}/webservice/pluginfile.php/<path>?token=…   (the token never reaches the browser, 05 §3)
+ *   upload   POST {MOODLE_URL}/webservice/upload.php  multipart token, filearea=draft, itemid=0, file_1
+ *            → [{itemid, filename…}] | [{errortype, error}] | {error, errorcode} (MDL public/webservice/upload.php)
  *
  * The token is shared with the app (Moodle reuses one token per user and service, MDL lib/external/classes/util.php
  * 403-405): this client never revokes it. `invalidtoken` → MoodleError.invalidToken, and the caller ends the web session.
@@ -63,6 +65,12 @@ const TokenSchema = z.union([
   z.object({ error: z.string().optional(), errorcode: z.string() }),
 ]);
 const ExceptionSchema = z.object({ exception: z.string(), errorcode: z.string() });
+/** upload.php is an AJAX_SCRIPT: a thrown exception comes back as {error, errorcode}; a refused file as {errortype} */
+const UploadSchema = z.union([
+  z.tuple([z.object({ itemid: z.number().int().positive() })]).rest(z.unknown()),
+  z.tuple([z.object({ errortype: z.string() })]).rest(z.unknown()),
+  z.object({ errorcode: z.string() }),
+]);
 
 /** Query keys a proxied file may keep; everything else (and any `token`) is dropped. */
 const FILE_QUERY_KEYS = new Set(['forcedownload', 'preview']);
@@ -101,6 +109,21 @@ export class MoodleClient {
     return json as T;
   }
 
+  /** One file into the user's draft area, as the app's file uploader does: its draft item id. */
+  async upload(token: string, filename: string, bytes: Uint8Array, type: string): Promise<number> {
+    const body = new FormData();
+    body.set('token', token);
+    body.set('filearea', 'draft');
+    body.set('itemid', '0');
+    body.set('file_1', new Blob([bytes], { type }), filename);
+    const r = UploadSchema.safeParse(await this.post('upload.php', `${this.base}/webservice/upload.php`, body));
+    if (!r.success) throw new MoodleTransportError('json', 'upload.php');
+    if (!Array.isArray(r.data)) throw new MoodleError(r.data.errorcode, 'upload.php');
+    const [first] = r.data;
+    if ('errortype' in first) throw new MoodleError(first.errortype, 'upload.php');
+    return first.itemid;
+  }
+
   /**
    * The Moodle URL of a proxied file, or null when the path is not a pluginfile path. `path` is what follows
    * `/api/files/` (the SPA rewrites `…/pluginfile.php/<path>` to `/api/files/<path>`). The host is always MOODLE_URL,
@@ -124,13 +147,14 @@ export class MoodleClient {
     return this.fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(60_000) });
   }
 
-  private async post(fn: string, url: string, body: URLSearchParams): Promise<unknown> {
+  private async post(fn: string, url: string, body: URLSearchParams | FormData): Promise<unknown> {
     const timeout = AbortSignal.timeout(this.timeoutMs);
     let res: Response;
     try {
       res = await this.fetchImpl(url, {
         method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+        // fetch writes the multipart boundary itself
+        headers: body instanceof FormData ? { accept: 'application/json' } : { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
         body,
         redirect: 'error',
         signal: timeout,
