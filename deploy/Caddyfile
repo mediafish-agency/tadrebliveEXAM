@@ -1,7 +1,7 @@
 # /etc/caddy/Caddyfile on the app VPS (or an import of it). EXAM_HOST and EXAM_ADMIN_HOST are set in Caddy's
 # environment: exam.tadreb.live and admin.exam.tadreb.live in production, the staging names on staging. The BFF
-# (/api/*), the student SPA (/learn/*, M2), the admin SPA (admin host, M3 03 D6) and the public pages (exam-site on
-# 127.0.0.1:3101 = SITE_PORT, 03 D10). Headers per 05 §3.
+# (/api/*), the student SPA (/learn/*, M2), the admin SPA and the draft preview (admin host, M3 03 D6) and the public
+# pages (exam-site on 127.0.0.1:3101 = SITE_PORT, 03 D10). Headers per 05 §3.
 
 (security_headers) {
 	encode zstd gzip
@@ -9,11 +9,13 @@
 		# HSTS preload and includeSubDomains only after the staging soak (05 §3)
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
-		Referrer-Policy "strict-origin-when-cross-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 		-Server
 	}
-	# `?` = only when the BFF did not send its own (the file proxy sends a stricter sandbox CSP)
+	# `?` = only when the upstream did not send its own (the file proxy sends a stricter sandbox CSP, the draft preview
+	# SAMEORIGIN and no-referrer). The block above deletes a header, so Caddy applies it after the upstream's headers:
+	# a value set there would overwrite the upstream's.
+	header ?Referrer-Policy "strict-origin-when-cross-origin"
 	header ?X-Frame-Options "DENY"
 	header ?Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
 }
@@ -169,6 +171,17 @@
 	}
 	# the editor shows the library's images on this origin too
 	import files
+
+	# Draft previews (03 D10): the BFF renders /__preview/<token> through site-kit with its own sandbox CSP,
+	# X-Frame-Options SAMEORIGIN and noindex; the editor frames it from this origin. Pattern: ECMS Pro
+	# deploy/caddy/api.caddy (preview).
+	handle /__preview/* {
+		reverse_proxy 127.0.0.1:3100
+	}
+	# The fonts site.css links (/media/rubik-*.woff2, in the admin build too): the sandboxed preview frame has an opaque
+	# origin, so it fetches them in CORS mode.
+	@fonts path /media/*
+	header @fonts Access-Control-Allow-Origin "*"
 
 	handle {
 		root * /srv/exam/current/apps/web/admin
