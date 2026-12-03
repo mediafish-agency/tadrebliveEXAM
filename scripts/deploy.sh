@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Deploy .deploy/ to the app VPS: pre-flight → upload → migrate → switch the `current` symlink → restart exam-api →
-# health check. Any failure after the switch puts the previous release back (and deletes the failed one). Keeps 5
-# releases. Simplified from ECMS Pro scripts/deploy.sh (one process, no Caddy floors).
+# health check → restart exam-site (the public pages, 03 D10; only once its unit is installed) → its health check. Any
+# failure after the switch puts the previous release back (and deletes the failed one). Keeps 5 releases. Simplified
+# from ECMS Pro scripts/deploy.sh (no Caddy floors).
 # Usage: DEPLOY_HOST=<user@app-vps> scripts/deploy.sh [--skip-build]
 #        DEPLOY_HOST=<user@app-vps> scripts/deploy.sh --rollback [<release timestamp>]
 # DEPLOY_HOST comes from the vault: no host or address is ever written in this repo.
 # Overrides for the local rehearsal (scripts/test/deploy.spec.ts): EXAM_HOME (/srv/exam), API_ENV (/etc/exam/api.env),
-# API_HEALTH (http://127.0.0.1:3100/api/health), RUN_AS (exam), HEALTH_WAIT (30), DEPLOY_SRC (.deploy).
+# API_HEALTH (http://127.0.0.1:3100/api/health), SITE_HEALTH (http://127.0.0.1:3101/__site/health: SITE_PORT of api.env),
+# RUN_AS (exam), HEALTH_WAIT (30), DEPLOY_SRC (.deploy).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 HOST=${DEPLOY_HOST:?set DEPLOY_HOST (user@app-vps)}
@@ -25,12 +27,13 @@ esac
 
 remote() { # MODE [REL] — the VPS part, read whole by bash before it runs: a dropped connection never stops it halfway
   local cmd
-  printf -v cmd '%q ' bash -s -- "$1" "${2:-}" "$HOME_DIR" "${API_HEALTH:-http://127.0.0.1:3100/api/health}" "${HEALTH_WAIT:-30}" "$TS"
+  printf -v cmd '%q ' bash -s -- "$1" "${2:-}" "$HOME_DIR" "${API_HEALTH:-http://127.0.0.1:3100/api/health}" "${HEALTH_WAIT:-30}" "$TS" \
+    "${SITE_HEALTH:-http://127.0.0.1:3101/__site/health}"
   "${SSH[@]}" "$cmd" <<'REMOTE'
 set -uo pipefail
 trap '' HUP PIPE
 main() {
-MODE=$1; REL=$2; HOME_DIR=$3; HEALTH=$4; WAIT=$5; TS=$6
+MODE=$1; REL=$2; HOME_DIR=$3; HEALTH=$4; WAIT=$5; TS=$6; SITE_HEALTH=$7
 CUR=$HOME_DIR/current; RELEASES=$HOME_DIR/releases
 LIVE=$(readlink -f "$CUR" || true)
 
@@ -60,10 +63,20 @@ activate() {
   ln -sfn "$1" "$CUR"
   systemctl restart exam-api
   for _ in $(seq 1 "$WAIT"); do
-    curl -fs --max-time 2 "$HEALTH" >/dev/null 2>&1 && { echo "exam-api healthy: $(head -n1 "$1/VERSION")"; return 0; }
+    curl -fs --max-time 2 "$HEALTH" >/dev/null 2>&1 && { echo "exam-api healthy: $(head -n1 "$1/VERSION")"; break; }
     sleep 1
   done
-  echo "exam-api UNHEALTHY on $1"; journalctl -u exam-api -n 40 --no-pager 2>/dev/null; return 1
+  curl -fs --max-time 2 "$HEALTH" >/dev/null 2>&1 || { echo "exam-api UNHEALTHY on $1"; journalctl -u exam-api -n 40 --no-pager 2>/dev/null; return 1; }
+  systemctl cat exam-site >/dev/null 2>&1 || { echo "exam-site: no unit installed, skipped"; return 0; }
+  # an older release without the site server: stopped, Caddy shows its fallback page for the public pages
+  [ -f "$1/apps/api/dist/site/main.js" ] || { systemctl stop exam-site; echo "exam-site stopped: $1 has no site server"; return 0; }
+  systemctl restart exam-site
+  # healthy = listening with its snapshot loaded (it opens the port only then)
+  for _ in $(seq 1 "$WAIT"); do
+    curl -fs --max-time 2 "$SITE_HEALTH" >/dev/null 2>&1 && { echo "exam-site healthy: $(head -n1 "$1/VERSION")"; return 0; }
+    sleep 1
+  done
+  echo "exam-site UNHEALTHY on $1"; journalctl -u exam-site -n 40 --no-pager 2>/dev/null; return 1
 }
 
 # the log may hold journal lines: readable by root only

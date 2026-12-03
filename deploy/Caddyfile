@@ -1,7 +1,7 @@
 # /etc/caddy/Caddyfile on the app VPS (or an import of it). EXAM_HOST and EXAM_ADMIN_HOST are set in Caddy's
 # environment: exam.tadreb.live and admin.exam.tadreb.live in production, the staging names on staging. The BFF
-# (/api/*), the student SPA (/learn/*, M2) and the admin SPA (admin host, M3 03 D6); the public pages (site server,
-# M3) are added by the slice that builds them. Headers per 05 §3.
+# (/api/*), the student SPA (/learn/*, M2), the admin SPA (admin host, M3 03 D6) and the public pages (exam-site on
+# 127.0.0.1:3101 = SITE_PORT, 03 D10). Headers per 05 §3.
 
 (security_headers) {
 	encode zstd gzip
@@ -16,6 +16,20 @@
 	# `?` = only when the BFF did not send its own (the file proxy sends a stricter sandbox CSP)
 	header ?X-Frame-Options "DENY"
 	header ?Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+}
+
+# The first rule of every site block: the site server's internal endpoints (/__site/*) are never proxied. Caddy's path
+# matchers see the CLEANED path, but reverse_proxy forwards the path as sent (`/__site/purge/..` → `/__site`): the
+# second rule looks at the path as sent, so a `__site` segment anywhere, in any case, never leaves Caddy. From ECMS Pro
+# deploy/caddy/common.caddy.
+(site_internal) {
+	handle /__site/* {
+		respond 404
+	}
+	@siteInternalAsSent expression `{http.request.uri.path}.matches('(?i)(^|/)__site(/|$)')`
+	handle @siteInternalAsSent {
+		respond 404
+	}
 }
 
 # Uploaded images (03 D10; ECMS Pro deploy/caddy/files.caddy): content-addressed under FILES_DIR (the BFF writes
@@ -60,6 +74,7 @@
 
 {$EXAM_HOST} {
 	import security_headers
+	import site_internal
 
 	# the admin API lives on the admin host only (its cookie is host-only there anyway)
 	handle /api/admin/* {
@@ -81,14 +96,66 @@
 		import spa_files
 	}
 
+	# The public pages' files from the student build: site.css / site.js (linked as ?v=<sha8> by exam-site), the
+	# favicon and the Rubik fonts site.css loads from /media/. Immutable when content-hashed or versioned.
+	@siteAsset path /site.css /site.js /favicon.ico /media/*
+	handle @siteAsset {
+		root * /srv/exam/current/apps/web/browser
+		@assetImmutable path_regexp `-[0-9A-Za-z_-]{8}\.woff2?$`
+		@assetVersioned query v=*
+		header @assetImmutable Cache-Control "public, max-age=31536000, immutable"
+		header @assetVersioned Cache-Control "public, max-age=31536000, immutable"
+		@assetOther {
+			not path_regexp `-[0-9A-Za-z_-]{8}\.woff2?$`
+			not query v=*
+		}
+		header @assetOther Cache-Control "no-cache"
+		file_server
+	}
+
+	# Everything else, `/` included, is the public site (it answers with X-ECMS-Renderer: site, its own CSP, robots.txt,
+	# sitemap and 404 page). A restart of exam-site is covered by retrying for 2 s; a renderer that hangs gets 15 s for
+	# its headers (then 504); the var marks a request as the site's, so only its failures get the fallback page.
 	handle {
-		respond 404
+		vars exam_upstream site
+		reverse_proxy 127.0.0.1:3101 {
+			lb_try_duration 2s
+			transport http {
+				response_header_timeout 15s
+			}
+		}
+	}
+
+	# exam-site down (Caddy raised 502/503/504 itself): the static fallback page, 503. An error the site answers itself
+	# (its 404 / 500 / 503) passes through untouched, and so does any API error. Error routes run without the site
+	# block's header directives, so the page's headers are all set here. From ECMS Pro deploy/caddy/platform.caddy.
+	handle_errors 502 503 504 {
+		@siteDown vars exam_upstream site
+		handle @siteDown {
+			root * /srv/exam/current/static
+			rewrite * /site-fallback.html
+			header {
+				Cache-Control "no-store"
+				Retry-After "30"
+				Strict-Transport-Security "max-age=31536000"
+				X-Robots-Tag "noindex"
+				X-Content-Type-Options "nosniff"
+				X-Frame-Options "DENY"
+				Referrer-Policy "strict-origin"
+				Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+				-Server
+			}
+			file_server {
+				status 503
+			}
+		}
 	}
 }
 
 # The admin site (03 D6). An office IP allowlist would go here (07 Q-P1-17, open).
 {$EXAM_ADMIN_HOST} {
 	import security_headers
+	import site_internal
 
 	handle /api/admin/* {
 		# an image upload: the original and its variants, 2 MB each (MEDIA_LIMITS)
