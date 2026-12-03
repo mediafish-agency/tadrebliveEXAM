@@ -54,6 +54,13 @@ const TurnstileBody = z.strictObject({ turnstile });
 const CodeBody = z.strictObject({ code: otpCode });
 const CompleteBody = z.strictObject({ password: z.string().min(1).max(128) });
 const LangQuery = z.object({ lang: langSchema });
+const code = z.string().regex(/^\d{1,12}$/);
+/** The education cascade, one level at a time (APP account-education-information.ts): each level names its parent. */
+const ChildrenQuery = z.discriminatedUnion('type', [
+  z.strictObject({ lang: langSchema, type: z.literal('stages'), system_code: code, language_code: z.string().max(64).optional() }),
+  z.strictObject({ lang: langSchema, type: z.literal('grades'), stage_code: code }),
+  z.strictObject({ lang: langSchema, type: z.literal('branches'), grade_code: code }),
+]);
 
 const STEP_KEYS = ['current_step', 'state', 'require_parent_step'] as const;
 const OTP_KEYS = ['otp_expires_in', 'channel', 'current_step', 'state'] as const;
@@ -205,7 +212,20 @@ export class LookupsController {
     return this.lookup('get_education_options', {}, q.lang, ['systems', 'languages']);
   }
 
-  private async lookup(callname: 'get_countries' | 'get_country_states' | 'get_education_options', data: Record<string, unknown>, lang: Lang, keys: string[]) {
+  /** Stages of a system (and language), grades of a stage, branches of a grade: `{type, items: [{code, name}]}`. */
+  @Get('education/children')
+  async educationChildren(@Query(new ZodPipe(ChildrenQuery)) q: z.infer<typeof ChildrenQuery>) {
+    const { lang, ...data } = q;
+    return this.lookup('get_education_children', data, lang, ['type', 'items']);
+  }
+
+  /** The parent's relation to the student (father, mother…): Odoo's `code` is what parent_information sends. */
+  @Get('relations')
+  async relations(@Query(new ZodPipe(LangQuery)) q: z.infer<typeof LangQuery>) {
+    return this.lookup('get_relation_options', {}, q.lang, ['options']);
+  }
+
+  private async lookup(callname: 'get_countries' | 'get_country_states' | 'get_education_options' | 'get_education_children' | 'get_relation_options', data: Record<string, unknown>, lang: Lang, keys: string[]) {
     // the app passes the UI language in the payload too (APP account-address.ts); Odoo reads payload.lang
     const r = await this.id.call(callname, data, { lang });
     if (!r.ok) throw this.id.fail(r);

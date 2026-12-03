@@ -20,7 +20,7 @@ export function otpDigits(raw: string): string {
   template: `
     <div class="otp" [class.disabled]="disabled()" (click)="focus()">
       <input #field class="field" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" dir="ltr" [attr.maxlength]="length"
-             [attr.aria-label]="label()" [disabled]="disabled()" [value]="value()" spellcheck="false"
+             [attr.aria-label]="label()" [readOnly]="disabled()" [value]="value()" spellcheck="false"
              (input)="onInput($event)" (focus)="focused.set(true)" (blur)="focused.set(false)" />
       <div class="boxes" dir="ltr" aria-hidden="true">
         @for (i of slots; track i) {
@@ -47,6 +47,7 @@ export function otpDigits(raw: string): string {
 export class OtpInput {
   readonly value = model('');
   readonly label = input('');
+  /** locks the field while a code is checked: readonly, not disabled, so a wrong code leaves the cursor in it */
   readonly disabled = input(false);
   readonly completed = output<string>();
 

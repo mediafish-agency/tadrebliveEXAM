@@ -23,8 +23,8 @@ export const ODOO_CALLS = [
   'registration_complete', 'resolve_moodle_credentials', 'finalize_moodle_credentials', 'forgot_password_start',
   'forgot_password_phones', 'forgot_password_send_otp', 'forgot_password_verify_otp', 'forgot_password_reset',
   'change_password', 'account_phones', 'device_change_send_otp', 'device_change_verify_otp', 'update_profile_image',
-  // registration lookups (APP account-address.ts, account-education-information.ts)
-  'get_countries', 'get_country_states', 'get_education_options',
+  // registration lookups (APP account-address.ts, account-education-information.ts, parent-account-information.ts)
+  'get_countries', 'get_country_states', 'get_education_options', 'get_education_children', 'get_relation_options',
   // catalog
   'get_courses_subscription_info', 'get_course_subscription_info', 'get_course_subscription_status',
   // the website's public catalog (mf_lms_exam_web, 03 D4): not an app call
@@ -37,7 +37,7 @@ export type OdooCallName = (typeof ODOO_CALLS)[number];
 
 /** Calls that never change state. Every other call is treated as a write (in doubt on failure): the safe default. */
 const READ_CALLS: ReadonlySet<OdooCallName> = new Set([
-  'get_countries', 'get_country_states', 'get_education_options', 'registration_resume', 'forgot_password_phones', 'account_phones', 'get_courses_subscription_info',
+  'get_countries', 'get_country_states', 'get_education_options', 'get_education_children', 'get_relation_options', 'registration_resume', 'forgot_password_phones', 'account_phones', 'get_courses_subscription_info',
   'get_course_subscription_info', 'get_course_subscription_status', 'get_cart_summary', 'poll_cart_payment', 'get_web_catalog',
 ]);
 export const isWriteCall = (c: OdooCallName): boolean => !READ_CALLS.has(c);
