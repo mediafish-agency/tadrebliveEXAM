@@ -36,6 +36,21 @@ const DEFAULTS: Record<string, (data: Body) => Body> = {
   change_password: () => ok(CREDS),
 };
 
+/** Moodle web services of the profile (02 I13), answering the session user 77 only */
+const ws: { fn: string; form: URLSearchParams }[] = [];
+const uploads: string[] = [];
+let tokenRevoked = false;
+const PIC = (rev: number) => `http://moodle.test/pluginfile.php/5/user/icon/boost/f1?rev=${rev}`;
+const MOODLE_WS: Record<string, (f: URLSearchParams) => unknown> = {
+  core_user_get_users_by_field: (f) =>
+    f.get('field') === 'id' && f.get('values[0]') === '77'
+      ? [{ id: 77, username: '1000123', firstname: 'Student', lastname: 'A', city: 'Giza', country: 'EG', address: 'x', email: 'hidden@x.test', profileimageurl: PIC(3) }]
+      : [],
+  local_mediafish_odoo_update_own_profile: (f) => ({ success: true, fullname: `${f.get('firstname')} ${f.get('lastname')}` }),
+  core_user_update_picture: (f) => (f.get('draftitemid') === '555' ? { success: true, profileimageurl: PIC(4), warnings: [] } : { exception: 'x', errorcode: 'nofile' }),
+};
+const lastWs = (fn: string) => [...ws].reverse().find((c) => c.fn === fn)?.form;
+
 const upstream: Server = createServer((req, res) => {
   let raw = '';
   req.on('data', (c) => (raw += c));
@@ -54,6 +69,15 @@ const upstream: Server = createServer((req, res) => {
     }
     if (req.url?.includes('wsfunction=core_webservice_get_site_info')) {
       return send(form.get('wstoken') === 'mtok-1' ? { userid: 77, fullname: 'Student A' } : { exception: 'x', errorcode: 'invalidtoken' });
+    }
+    if (req.url === '/webservice/upload.php') {
+      uploads.push(raw);
+      return send(raw.includes('name="token"\r\n\r\nmtok-1\r\n') && !tokenRevoked ? [{ itemid: 555, filename: 'profile.jpg' }] : { error: 'x', errorcode: 'invalidtoken' });
+    }
+    const fn = /wsfunction=(\w+)/.exec(req.url ?? '')?.[1];
+    if (fn && MOODLE_WS[fn]) {
+      ws.push({ fn, form });
+      return send(form.get('wstoken') === 'mtok-1' && !tokenRevoked ? MOODLE_WS[fn](form) : { exception: 'x', errorcode: 'invalidtoken' });
     }
     res.writeHead(404).end();
   });
@@ -98,6 +122,9 @@ beforeEach(() => {
   turnstileOk = true;
   calls.length = 0;
   moodleLogins.length = 0;
+  ws.length = 0;
+  uploads.length = 0;
+  tokenRevoked = false;
 });
 
 /** A browser: keeps the session cookie, sends the CSRF header on POST. */
@@ -315,5 +342,51 @@ describe('forgot password and change password', () => {
     expect(r.json).toEqual({ ok: true, user: { id: 77, fullname: 'Student A' } });
     expect(last('change_password')).toMatchObject({ moodle_user_id: 77, current_password: 'a', new_password: 'b' });
     expect((await b.get('/api/auth/me')).json.logged_in).toBe(true);
+  });
+});
+
+describe('profile', () => {
+  const login = (b: ReturnType<typeof browser>) => b.post('/api/auth/login', { identifier: '1000123', password: 'pw', mode: 'account_email' });
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString('base64');
+
+  it('shows a Moodle picture through the files proxy; the theme\'s default picture is none', async () => {
+    const { picturePath } = await import('../src/identity/profile.controller.js');
+    expect(picturePath('https://m.test/webservice/pluginfile.php/5/user/icon/boost/f1?rev=2')).toBe('/api/files/5/user/icon/boost/f1?rev=2');
+    expect(picturePath('https://m.test/theme/image.php/boost/core/1/u/f1')).toBeNull();
+    expect(picturePath(undefined)).toBeNull();
+  });
+
+  it('reads and saves the Moodle profile of the session user, with Moodle\'s column limits', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = browser();
+    expect((await b.get('/api/account/profile')).status).toBe(401);
+    await login(b);
+    expect((await b.get('/api/account/profile')).json).toEqual({
+      account_number: '1000123', firstname: 'Student', lastname: 'A', city: 'Giza', country: 'EG', address: 'x', picture: '/api/files/5/user/icon/boost/f1?rev=3',
+    });
+    const edit = { firstname: ' Sara ', lastname: 'Ali', city: 'Cairo', country: 'EG', address: '' };
+    for (const bad of [{ ...edit, firstname: ' ' }, { ...edit, country: 'eg' }, { ...edit, city: 'x'.repeat(121) }, { ...edit, userid: 1 }]) {
+      expect((await b.post('/api/account/profile', bad)).status, JSON.stringify(bad)).toBe(422);
+    }
+    expect((await b.post('/api/account/profile', edit)).json).toEqual({ ok: true, user: { id: 77, fullname: 'Sara Ali' } });
+    expect(Object.fromEntries(lastWs('local_mediafish_odoo_update_own_profile')!)).toEqual({ firstname: 'Sara', lastname: 'Ali', city: 'Cairo', country: 'EG', address: '', wstoken: 'mtok-1' });
+    expect((await b.get('/api/auth/me')).json).toEqual({ logged_in: true, user: { id: 77, fullname: 'Sara Ali' } });
+  });
+
+  it('sets the picture in Moodle, mirrors it into Odoo, and an expired Moodle token ends the web session', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = browser();
+    await login(b);
+    expect((await b.post('/api/account/picture', { image_base64: Buffer.from('GIF89a').toString('base64') })).json.code).toBe('not_a_jpeg');
+    expect(await b.post('/api/account/picture', { image_base64: JPEG }).then((r) => [r.status, r.json])).toEqual([200, { picture: '/api/files/5/user/icon/boost/f1?rev=4' }]);
+    expect(uploads.at(-1)).toContain('name="filearea"\r\n\r\ndraft\r\n');
+    expect(Object.fromEntries(lastWs('core_user_update_picture')!)).toMatchObject({ draftitemid: '555', delete: '0', userid: '77' });
+    expect(last('update_profile_image')).toMatchObject({ moodle_user_id: 77, image_base64: JPEG });
+    // Odoo refusing its copy does not undo the Moodle picture (as the app)
+    answer.update_profile_image = () => ({ code: 403, status: 'error', error_key: 'device_binding_required', message: 'm' });
+    expect((await b.post('/api/account/picture', { image_base64: JPEG })).status).toBe(200);
+    tokenRevoked = true;
+    expect(await b.get('/api/account/profile').then((r) => [r.status, r.json.code])).toEqual([401, 'login_required']);
+    expect((await b.get('/api/auth/me')).json).toEqual({ logged_in: false });
   });
 });

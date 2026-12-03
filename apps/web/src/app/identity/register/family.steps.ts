@@ -4,6 +4,7 @@ import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { TuiButton, TuiInput, TuiLabel, TuiTextfield } from '@taiga-ui/core';
 import type { TuiCountryIsoCode } from '@taiga-ui/i18n';
 import { TuiButtonLoading } from '@taiga-ui/kit';
+import { squareJpeg } from '../../core/square-jpeg';
 import { GenderField, type Opt, PhoneField, Pick } from './fields';
 import { RegisterFlow } from './flow';
 import { toPhone } from './rules';
@@ -83,17 +84,6 @@ export class ParentStep {
       first_name: this.first().trim(), last_name: this.last().trim(), gender: this.gender(), relation: String(this.relation()), ...p,
     });
   }
-}
-
-/** The app crops to a square; Odoo sends it to Moodle as profile.jpg, so a 512 px JPEG keeps it small. */
-async function squareJpeg(file: File, size = 512): Promise<string> {
-  const img = await createImageBitmap(file);
-  const side = Math.min(img.width, img.height);
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = Math.min(size, side);
-  canvas.getContext('2d')!.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, canvas.width, canvas.height);
-  img.close();
-  return canvas.toDataURL('image/jpeg', 0.85);
 }
 
 /** «الصورة الشخصية» (APP account-user-image), optional. */

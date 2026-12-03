@@ -46,6 +46,8 @@ export const limits = {
   /** registration start; forgot-password start too (it lists the accounts of a phone) */
   flowStart: (kind: string, ip: string): Rule[] => [{ key: `${kind}-ip:${ip}`, limit: 10, windowMs: HOUR }],
   password: (userId: number): Rule[] => [{ key: `password:${userId}`, limit: 5, windowMs: 15 * MIN }],
+  /** profile and picture saves together (each picture is a Moodle upload) */
+  profile: (userId: number): Rule[] => [{ key: `profile:${userId}`, limit: 20, windowMs: HOUR }],
 };
 /** failed logins on one identifier before Turnstile is required (05 §3) */
 export const TURNSTILE_AFTER_FAILS = 3;

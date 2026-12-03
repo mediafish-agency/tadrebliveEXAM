@@ -39,6 +39,29 @@ describe('MoodleClient', () => {
     expect((e as MoodleError).invalidToken).toBe(true);
   });
 
+  it('upload.php: multipart into the draft area; the draft item id, or MoodleError for a refusal', async () => {
+    let form: FormData | null = null;
+    const up = (reply: unknown) => new MoodleClient({
+      url: 'https://moodle.test', service: 'moodle_mobile_app',
+      fetch: (async (url: string, init: RequestInit) => {
+        expect(url).toBe('https://moodle.test/webservice/upload.php');
+        form = init.body as FormData;
+        return json(reply);
+      }) as typeof fetch,
+    });
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 1]);
+    expect(await up([{ itemid: 812, filename: 'me.jpg' }]).upload('tok', 'me.jpg', bytes, 'image/jpeg')).toBe(812);
+    const f = form as unknown as FormData;
+    expect([f.get('token'), f.get('filearea'), f.get('itemid')]).toEqual(['tok', 'draft', '0']);
+    const file = f.get('file_1') as File;
+    expect([file.name, file.type, new Uint8Array(await file.arrayBuffer())]).toEqual(['me.jpg', 'image/jpeg', bytes]);
+    for (const [reply, code] of [[{ error: 'x', errorcode: 'invalidtoken' }, 'invalidtoken'], [[{ errortype: 'fileoversized', error: 'x' }], 'fileoversized']] as const) {
+      const e = await up(reply).upload('tok', 'me.jpg', bytes, 'image/jpeg').catch((x: unknown) => x);
+      expect([e instanceof MoodleError, (e as MoodleError).errorcode]).toEqual([true, code]);
+    }
+    expect(await up([]).upload('tok', 'me.jpg', bytes, 'image/jpeg').catch((x: unknown) => x)).toBeInstanceOf(MoodleTransportError);
+  });
+
   it('refuses a wsfunction that is not a plain name', async () => {
     await expect(client(() => json({})).call('t', 'x&wstoken=y')).rejects.toThrow(/bad wsfunction/);
   });
