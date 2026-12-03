@@ -23,6 +23,8 @@ export const ODOO_CALLS = [
   'registration_complete', 'resolve_moodle_credentials', 'finalize_moodle_credentials', 'forgot_password_start',
   'forgot_password_phones', 'forgot_password_send_otp', 'forgot_password_verify_otp', 'forgot_password_reset',
   'change_password', 'account_phones', 'device_change_send_otp', 'device_change_verify_otp', 'update_profile_image',
+  // registration lookups (APP account-address.ts, account-education-information.ts)
+  'get_countries', 'get_country_states', 'get_education_options',
   // catalog
   'get_courses_subscription_info', 'get_course_subscription_info', 'get_course_subscription_status',
   // commerce
@@ -33,7 +35,7 @@ export type OdooCallName = (typeof ODOO_CALLS)[number];
 
 /** Calls that never change state. Every other call is treated as a write (in doubt on failure): the safe default. */
 const READ_CALLS: ReadonlySet<OdooCallName> = new Set([
-  'registration_resume', 'forgot_password_phones', 'account_phones', 'get_courses_subscription_info',
+  'get_countries', 'get_country_states', 'get_education_options', 'registration_resume', 'forgot_password_phones', 'account_phones', 'get_courses_subscription_info',
   'get_course_subscription_info', 'get_course_subscription_status', 'get_cart_summary', 'poll_cart_payment',
 ]);
 export const isWriteCall = (c: OdooCallName): boolean => !READ_CALLS.has(c);
@@ -47,9 +49,14 @@ export interface OdooCallContext {
   deviceToken?: string | null;
 }
 
+/**
+ * `body` is the whole envelope: most identity handlers answer flat (`registration_token`, `moodle_username`, … next
+ * to `status`), others nest under `data` (APP odoo-contract.ts OdooEnvelope: `data?` plus `[key]: unknown`).
+ * `status` is not only success/error: login answers `multi_account_required` (APP credentials.ts).
+ */
 export type OdooResult<T> =
-  | { ok: true; code: number; data: T }
-  | { ok: false; code: number | null; errorKey: string | null; message: string | null; data: unknown; inDoubt: boolean };
+  | { ok: true; code: number; status: string; data: T; body: Record<string, unknown> }
+  | { ok: false; code: number | null; errorKey: string | null; message: string | null; data: unknown; body: Record<string, unknown>; inDoubt: boolean };
 
 export type OdooTransportKind = 'timeout' | 'network' | 'redirect' | 'http' | 'size' | 'json' | 'envelope' | 'rpc' | 'aborted';
 
@@ -85,11 +92,13 @@ export interface OdooClientOptions {
   onCall?: (log: OdooCallLog) => void;
 }
 
-const EnvelopeSchema = z.object({
+const EnvelopeSchema = z.looseObject({
   code: z.number().int().nullish(),
-  status: z.enum(['success', 'error']),
+  status: z.string().min(1),
   message: z.string().nullish(),
   error_key: z.string().nullish(),
+  /** registration_complete names its failure here (APP registration.ts unwrap) */
+  error_code: z.string().nullish(),
   data: z.unknown().optional(),
 });
 const RpcSchema = z.object({ result: z.unknown().optional(), error: z.unknown().optional() });
@@ -186,11 +195,12 @@ export class OdooClient {
     const env = EnvelopeSchema.safeParse(rpc.data.result);
     if (!env.success) throw fail('envelope');
     const e = env.data;
-    if (e.status === 'success') {
+    if (e.status !== 'error') {
       log('ok', null);
-      return { ok: true, code: e.code ?? 200, data: (e.data ?? null) as T };
+      return { ok: true, code: e.code ?? 200, status: e.status, data: (e.data ?? null) as T, body: e };
     }
-    log('error', e.error_key ?? null);
-    return { ok: false, code: e.code ?? null, errorKey: e.error_key ?? null, message: e.message ?? null, data: e.data ?? null, inDoubt: write };
+    const errorKey = e.error_key ?? e.error_code ?? null;
+    log('error', errorKey);
+    return { ok: false, code: e.code ?? null, errorKey, message: e.message ?? null, data: e.data ?? null, body: e, inDoubt: write };
   }
 }

@@ -2,6 +2,9 @@
 import type { Request } from 'express';
 import { describe, expect, it } from 'vitest';
 import './test-env.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseEnv } from '../src/config/env.js';
 import { assertSameOrigin } from '../src/core/http/csrf.guard.js';
 import { verifyTurnstile } from '../src/core/turnstile.js';
@@ -66,5 +69,23 @@ describe('env', () => {
   it('has no default upstream (a dev box never reaches production by accident)', () => {
     expect(() => parseEnv({ ...base, ODOO_URL: undefined })).toThrow();
     expect(() => parseEnv({ ...base, MOODLE_URL: undefined })).toThrow();
+  });
+  it("reads Odoo from the app's moodle.config.json as the app does, and never live outside production", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'exam-env-'));
+    const file = join(dir, 'moodle.config.json');
+    writeFileSync(file, JSON.stringify({
+      odooenv: 'live', testodooserverurl: 'https://odoo-test.example', testodooapppublickey: 'tpk', testodooappsecretkey: 'tsk',
+      liveodooserverurl: 'https://odoo-live.example', liveodooapppublickey: 'lpk', liveodooappsecretkey: 'lsk',
+    }));
+    const dev = { ...base, NODE_ENV: 'development', ODOO_URL: undefined, ODOO_PUBLIC_KEY: undefined, ODOO_SECRET_KEY: undefined, ODOO_APP_CONFIG: file };
+    expect(parseEnv({ ...dev, ODOO_ENV: 'test' })).toMatchObject({ ODOO_URL: 'https://odoo-test.example', ODOO_PUBLIC_KEY: 'tpk', ODOO_SECRET_KEY: 'tsk' });
+    expect(() => parseEnv(dev)).toThrow(/ODOO_ENV/); // no default: the app's own file says live
+    expect(() => parseEnv({ ...dev, ODOO_ENV: 'live' })).toThrow(/production only/);
+    expect(parseEnv({ ...dev, NODE_ENV: 'production', ODOO_ENV: 'live' })).toMatchObject({ ODOO_URL: 'https://odoo-live.example', ODOO_SECRET_KEY: 'lsk' });
+    expect(parseEnv({ ...dev, ODOO_ENV: 'test', ODOO_URL: 'https://mine.example' }).ODOO_URL).toBe('https://mine.example');
+    writeFileSync(file, '{"testodooappsecretkey": "tsk-in-a-broken-file"');
+    expect(() => parseEnv({ ...dev, ODOO_ENV: 'test' })).toThrow(/cannot read/);
+    expect(String((() => { try { parseEnv({ ...dev, ODOO_ENV: 'test' }); } catch (e) { return e; } })())).not.toContain('tsk-in');
+    rmSync(dir, { recursive: true });
   });
 });

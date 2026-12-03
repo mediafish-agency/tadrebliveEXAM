@@ -1,0 +1,298 @@
+/**
+ * The identity routes over HTTP (M2) against fake Odoo and Moodle servers and the local Postgres: registration,
+ * login with multi-account, forgot password, change password, logout. Proves what 05 §3 asks: one login error for
+ * an unknown identifier and a wrong password, the OTP and login limits, Turnstile, strict bodies, and that Odoo's
+ * tokens and the Moodle password never reach the browser. Skipped when the database is not running.
+ */
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { INestApplication } from '@nestjs/common';
+import { RateLimiter } from '../src/core/rate-limit.js';
+
+type Body = Record<string, unknown>;
+const calls: { callname: string; data: Body }[] = [];
+const moodleLogins: string[] = [];
+const MOODLE_PW = 'mpw-' + 'q'.repeat(16);
+const CREDS = { moodle_username: '1000123', moodle_password: MOODLE_PW, moodle_url: 'x', lms_account_id: 9 };
+/** per-test answers; the default answers the happy path */
+let answer: Record<string, (data: Body) => Body> = {};
+const ok = (b: Body = {}) => ({ code: 200, status: 'success', ...b });
+
+const DEFAULTS: Record<string, (data: Body) => Body> = {
+  device_id: () => ok({ data: { deviceToken: 'dev-1', device_binding_enabled: true } }),
+  registration_start: () => ok({ registration_token: 'reg-1', current_step: 'account_signup', state: 'draft' }),
+  registration_save_step: (d) => ok({ registration_token: d['registration_token'], current_step: 'next', state: 'draft', require_parent_step: true }),
+  registration_send_otp: () => ok({ otp_ref: 'internal', otp_expires_in: 600, channel: 'sms' }),
+  registration_verify_otp: (d) => ok({ registration_token: d['registration_token'], current_step: 'password_setup', state: 'otp_verified' }),
+  registration_complete: () => ok(CREDS),
+  resolve_moodle_credentials: () => ok(CREDS),
+  finalize_moodle_credentials: () => ok(CREDS),
+  forgot_password_start: () => ok({ fp_token: 'fp-1', single_account: true, accounts: [{ id: 9, display_name: 'A B', account_number: '1000123', avatar: '', initial: 'A', extra: 'hidden' }] }),
+  forgot_password_phones: () => ok({ fp_token: 'fp-2', phones: [{ phone_e164: 'ref:abc', masked: '+20 10x xxx x567' }] }),
+  forgot_password_send_otp: () => ok({ fp_token: 'fp-3', otp_ref: 'internal', otp_expires_in: 600, channel: 'whatsapp' }),
+  forgot_password_verify_otp: () => ok({ fp_token: 'fp-4' }),
+  forgot_password_reset: () => ok(CREDS),
+  change_password: () => ok(CREDS),
+};
+
+const upstream: Server = createServer((req, res) => {
+  let raw = '';
+  req.on('data', (c) => (raw += c));
+  req.on('end', () => {
+    const send = (b: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(b));
+    if (req.url === '/api/call') {
+      const { callname, data } = JSON.parse(raw).params as { callname: string; data: Body };
+      calls.push({ callname, data });
+      const fn = answer[callname] ?? DEFAULTS[callname];
+      return send({ jsonrpc: '2.0', result: fn ? fn(data) : { code: 500, status: 'error', message: 'unexpected' } });
+    }
+    const form = new URLSearchParams(raw);
+    if (req.url === '/login/token.php') {
+      moodleLogins.push(form.get('username') ?? '');
+      return send(form.get('password') === MOODLE_PW && form.get('service') === 'moodle_mobile_app' ? { token: 'mtok-1' } : { errorcode: 'invalidlogin' });
+    }
+    if (req.url?.includes('wsfunction=core_webservice_get_site_info')) {
+      return send(form.get('wstoken') === 'mtok-1' ? { userid: 77, fullname: 'Student A' } : { exception: 'x', errorcode: 'invalidtoken' });
+    }
+    res.writeHead(404).end();
+  });
+});
+
+let app: INestApplication;
+let base = '';
+let dbUp = false;
+let clock = Date.now();
+const limiter = new RateLimiter(() => clock);
+let turnstileOk = true;
+
+beforeAll(async () => {
+  await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+  process.env.ODOO_URL = url;
+  process.env.MOODLE_URL = url;
+  const { dbReachable } = await import('./test-env.js');
+  dbUp = await dbReachable();
+  if (!dbUp) return;
+  const db = await import('../src/db/db.js');
+  const { migrate } = await import('drizzle-orm/node-postgres/migrator');
+  await migrate(db.database().db, { migrationsFolder: new URL('../drizzle', import.meta.url).pathname });
+  const { Test } = await import('@nestjs/testing');
+  const { AppModule } = await import('../src/app.module.js');
+  const { configureApp } = await import('../src/core/http/app-setup.js');
+  const { TURNSTILE } = await import('../src/identity/identity.service.js');
+  const mod = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(RateLimiter).useValue(limiter)
+    .overrideProvider(TURNSTILE).useValue(async (t: string) => turnstileOk && t === 'pass')
+    .compile();
+  app = configureApp(mod.createNestApplication());
+  await app.listen(0, '127.0.0.1');
+  base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
+});
+
+afterAll(async () => {
+  await app?.close();
+  await new Promise((r) => upstream.close(r));
+});
+
+beforeEach(() => {
+  clock += 2 * 86_400_000; // every window of the previous test has ended
+  answer = {};
+  turnstileOk = true;
+  calls.length = 0;
+  moodleLogins.length = 0;
+});
+
+/** A browser: keeps the session cookie, sends the CSRF header on POST. */
+function browser() {
+  let cookie = '';
+  const go = async (method: 'GET' | 'POST', path: string, body?: unknown, csrf = true) => {
+    const r = await fetch(`${base}${path}`, {
+      method,
+      headers: { ...(cookie ? { cookie } : {}), ...(method === 'POST' ? { 'content-type': 'application/json', ...(csrf ? { 'x-exam': '1' } : {}) } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    // a new session first clears the old cookie, then sets the new one: the last header wins, as in a browser
+    const set = r.headers.getSetCookie().at(-1)?.split(';')[0];
+    if (set !== undefined) cookie = set.endsWith('=') ? '' : set;
+    const text = await r.text();
+    return { status: r.status, text, json: (text ? JSON.parse(text) : null) as Body & { code?: string; details?: Body } };
+  };
+  return { get: (p: string) => go('GET', p), post: (p: string, b: unknown = {}, csrf = true) => go('POST', p, b, csrf) };
+}
+const last = (callname: string) => [...calls].reverse().find((c) => c.callname === callname)?.data;
+const SIGNUP = { phone_e164: '+201001234567', phone_local: '1001234567', phone_country_code: 'EG', turnstile: 'pass' };
+
+describe('registration', () => {
+  it('runs start → signup → OTP → steps → complete and ends logged in, with every Odoo token kept server-side', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = browser();
+    const start = await b.post('/api/register/start', { lang: 'en' });
+    expect(start.status).toBeLessThan(300);
+    expect(start.json).toEqual({ current_step: 'account_signup', state: 'draft' });
+    expect(last('device_id')).toMatchObject({ platform: '', deviceManufacturer: 'Web Browser' });
+    expect(last('device_id')).not.toHaveProperty('device_uuid');
+    expect(last('registration_start')).toMatchObject({ device_token: 'dev-1', platform: '', lang: 'en_US' });
+
+    const signup = await b.post('/api/register/signup', SIGNUP);
+    expect(signup.json).toEqual({ otp_expires_in: 600, channel: 'sms' });
+    expect(last('registration_save_step')).toMatchObject({ registration_token: 'reg-1', step: 'account_signup', otp_channel: 'sms', phone_e164: SIGNUP.phone_e164 });
+    expect(last('registration_save_step')).not.toHaveProperty('turnstile');
+
+    const n = calls.length;
+    const resend = await b.post('/api/register/otp/resend', { turnstile: 'pass' });
+    expect(resend.status).toBe(429); // 1 per 60 s per phone
+    expect(resend.json.details?.['retry_after']).toBeGreaterThan(0);
+    expect(calls.length).toBe(n);
+    clock += 61_000;
+    expect((await b.post('/api/register/otp/resend', { turnstile: 'pass' })).status).toBeLessThan(300);
+
+    expect((await b.post('/api/register/otp/verify', { code: '12345' })).status).toBe(422);
+    expect((await b.post('/api/register/otp/verify', { code: '123456' })).json).toMatchObject({ current_step: 'password_setup' });
+    expect(last('registration_verify_otp')).toMatchObject({ registration_token: 'reg-1', otp_code: '123456' });
+
+    const info = { first_name: 'A', last_name: 'B', gender: 'male', date_of_birth: '2008-01-01' };
+    const smuggled = await b.post('/api/register/step/account_information', { ...info, device_token: 'x', registration_token: 'other' });
+    expect(smuggled.status).toBe(422);
+    expect((await b.post('/api/register/step/no_such_step', info)).status).toBe(404);
+    expect((await b.post('/api/register/step/account_information', info)).json).toEqual({ current_step: 'next', state: 'draft', require_parent_step: true });
+    expect(last('registration_save_step')).toMatchObject({ ...info, registration_token: 'reg-1', step: 'account_information', device_token: 'dev-1' });
+
+    const done = await b.post('/api/register/complete', { password: 'Secret#123' });
+    expect(done.json).toEqual({ registered: true, logged_in: true, user: { id: 77, fullname: 'Student A' } });
+    expect(moodleLogins).toEqual(['1000123']);
+    expect(done.text).not.toContain(MOODLE_PW);
+    expect((await b.get('/api/auth/me')).json).toEqual({ logged_in: true, user: { id: 77, fullname: 'Student A' } });
+    // the flow is over: the logged-in session has no registration state
+    expect((await b.post('/api/register/otp/verify', { code: '123456' })).status).toBe(410);
+  });
+
+  it('refuses a send when Turnstile fails, before Odoo is called', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = browser();
+    await b.post('/api/register/start', {});
+    turnstileOk = false;
+    const r = await b.post('/api/register/signup', SIGNUP);
+    expect([r.status, r.json.code]).toEqual([403, 'turnstile_failed']);
+    expect(last('registration_save_step')).toBeUndefined();
+  });
+
+  it('answers flow_expired without a registration session, and maps an Odoo conflict without its text', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    expect((await browser().post('/api/register/step/password_setup', { password: 'x' })).status).toBe(410);
+    const b = browser();
+    await b.post('/api/register/start', {});
+    answer.registration_save_step = () => ({ code: 409, status: 'error', message: 'This phone number is already registered in this app.' });
+    const r = await b.post('/api/register/signup', SIGNUP);
+    expect([r.status, r.json.code]).toEqual([409, 'conflict']);
+    expect(r.text).not.toContain('already registered');
+  });
+});
+
+describe('login', () => {
+  it('logs in, rotates the session, and never shows the Moodle password', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = browser();
+    const r = await b.post('/api/auth/login', { identifier: '01001234567', password: 'pw', mode: 'phone' });
+    expect(r.json).toEqual({ status: 'ok', user: { id: 77, fullname: 'Student A' } });
+    expect(r.text).not.toContain(MOODLE_PW);
+    expect(last('resolve_moodle_credentials')).toEqual({
+      identifier: '01001234567', password: 'pw', mode: 'phone', lang: 'ar_EG', schema_version: '1.0', platform: '', device_token: 'dev-1',
+    });
+  });
+
+  it('gives one error for an unknown identifier and a wrong password, then Turnstile, then a lock', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = browser();
+    const try1 = (code: number) => {
+      answer.resolve_moodle_credentials = () => ({ code, status: 'error', message: code === 404 ? 'no account' : 'wrong password' });
+      return b.post('/api/auth/login', { identifier: '+20 100 123 4567', password: 'bad', mode: 'phone', turnstile: 'pass' });
+    };
+    const unknown = await try1(404);
+    const wrong = await try1(401);
+    expect([unknown.status, wrong.status]).toEqual([401, 401]);
+    expect(unknown.json).toEqual(wrong.json);
+    expect((await try1(401)).json.details).toEqual({ turnstile_required: true });
+    // 3 failures on this phone (any spelling): Turnstile is now required
+    const noCaptcha = await b.post('/api/auth/login', { identifier: '01001234567', password: 'bad', mode: 'phone' });
+    expect([noCaptcha.status, noCaptcha.json.code]).toEqual([403, 'turnstile_required']);
+    await try1(401);
+    await try1(401);
+    const locked = await try1(401);
+    expect([locked.status, locked.json.code]).toEqual([429, 'too_many_attempts']);
+    clock += 15 * 60_000 + 1000;
+    answer.resolve_moodle_credentials = DEFAULTS.resolve_moodle_credentials!;
+    expect((await b.post('/api/auth/login', { identifier: '01001234567', password: 'pw', mode: 'phone' })).json.status).toBe('ok');
+  });
+
+  it('lets the student pick one of several accounts; the selection token stays server-side', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    answer.resolve_moodle_credentials = () => ({
+      code: 300, status: 'multi_account_required', selection_token: 'sel-secret',
+      accounts: [{ id: 5, display_name: 'A', account_number: '1', avatar: '', initial: 'A', internal: 1 }, { id: 6, display_name: 'B', account_number: '2', avatar: '', initial: 'B' }],
+    });
+    const b = browser();
+    const r = await b.post('/api/auth/login', { identifier: 'a@b.c', password: 'pw', mode: 'account_email' });
+    expect(r.json).toEqual({ status: 'select_account', accounts: [
+      { id: 5, display_name: 'A', account_number: '1', avatar: '', initial: 'A' },
+      { id: 6, display_name: 'B', account_number: '2', avatar: '', initial: 'B' },
+    ] });
+    expect(r.text).not.toContain('sel-secret');
+    expect((await b.get('/api/auth/me')).json).toEqual({ logged_in: false });
+    expect((await b.post('/api/auth/login/select', { account_id: 6 })).json.status).toBe('ok');
+    expect(last('finalize_moodle_credentials')).toMatchObject({ selection_token: 'sel-secret', account_selection_id: 6 });
+  });
+
+  it('turns a device refusal into device_not_allowed and never asks Odoo to move the binding', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    answer.resolve_moodle_credentials = () => ({ code: 403, status: 'error', error_key: 'device_change_otp_required', message: 'm' });
+    const r = await browser().post('/api/auth/login', { identifier: '1000123', password: 'pw', mode: 'account_email' });
+    expect([r.status, r.json.code]).toEqual([409, 'device_not_allowed']);
+    expect(last('resolve_moodle_credentials')).not.toHaveProperty('supports_device_change_otp');
+  });
+
+  it('logout ends the web session only; a POST without the CSRF header is refused', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = browser();
+    await b.post('/api/auth/login', { identifier: '1000123', password: 'pw', mode: 'account_email' });
+    expect((await b.post('/api/auth/logout', {}, false)).status).toBe(403);
+    expect((await b.post('/api/auth/logout')).json).toEqual({ ok: true });
+    expect((await b.get('/api/auth/me')).json).toEqual({ logged_in: false });
+  });
+});
+
+describe('forgot password and change password', () => {
+  it('follows the rotating fp_token through start → phones → send → verify → reset, and logs in', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = browser();
+    const start = await b.post('/api/auth/forgot/start', { identifier: '01001234567', mode: 'phone' });
+    expect(start.json).toEqual({ single_account: true, accounts: [{ id: 9, display_name: 'A B', account_number: '1000123', avatar: '', initial: 'A' }] });
+    expect((await b.post('/api/auth/forgot/phones', { account_id: 9 })).json).toEqual({ phones: [{ ref: 'ref:abc', masked: '+20 10x xxx x567' }] });
+    expect(last('forgot_password_phones')).toMatchObject({ fp_token: 'fp-1', account_id: 9 });
+    expect((await b.post('/api/auth/forgot/send', { phone_ref: 'ref:abc', turnstile: 'pass' })).json).toEqual({ otp_expires_in: 600, channel: 'whatsapp' });
+    expect(last('forgot_password_send_otp')).toMatchObject({ fp_token: 'fp-2', phone_e164: 'ref:abc' });
+    expect((await b.post('/api/auth/forgot/send', { phone_ref: 'ref:abc', turnstile: 'pass' })).status).toBe(429);
+    await b.post('/api/auth/forgot/verify', { code: '654321' });
+    expect(last('forgot_password_verify_otp')).toMatchObject({ fp_token: 'fp-3', otp_code: '654321' });
+    const reset = await b.post('/api/auth/forgot/reset', { new_password: 'New#Secret1' });
+    expect(last('forgot_password_reset')).toMatchObject({ fp_token: 'fp-4', new_password: 'New#Secret1' });
+    expect(reset.json).toEqual({ status: 'ok', user: { id: 77, fullname: 'Student A' } });
+    expect(reset.text).not.toContain(MOODLE_PW);
+  });
+
+  it('changes the password with the Moodle user id from the session, never from the body', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = browser();
+    expect((await b.post('/api/auth/password', { current_password: 'a', new_password: 'b' })).status).toBe(401);
+    await b.post('/api/auth/login', { identifier: '1000123', password: 'pw', mode: 'account_email' });
+    expect((await b.post('/api/auth/password', { current_password: 'a', new_password: 'b', moodle_user_id: 1 })).status).toBe(422);
+    answer.change_password = () => ({ code: 401, status: 'error', error_key: 'invalid_password', message: 'm' });
+    const wrong = await b.post('/api/auth/password', { current_password: 'bad', new_password: 'b' });
+    expect([wrong.status, wrong.json.code, wrong.json.details]).toEqual([400, 'rejected', { reason: 'invalid_password' }]);
+    answer = {};
+    const r = await b.post('/api/auth/password', { current_password: 'a', new_password: 'b' });
+    expect(r.json).toEqual({ ok: true, user: { id: 77, fullname: 'Student A' } });
+    expect(last('change_password')).toMatchObject({ moodle_user_id: 77, current_password: 'a', new_password: 'b' });
+    expect((await b.get('/api/auth/me')).json.logged_in).toBe(true);
+  });
+});

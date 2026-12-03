@@ -22,7 +22,7 @@ describe('OdooClient', () => {
   it('sends the app request: raw secret header, keys in params, lang/schema/platform/device token injected', async () => {
     const seen: { url?: string; init?: RequestInit }[] = [];
     const r = await client(() => ok({ a: 1 }), seen).call('get_cart_summary', { moodle_user_id: 5 }, { lang: 'ar', deviceToken: 'dt-1' });
-    expect(r).toEqual({ ok: true, code: 200, data: { a: 1 } });
+    expect(r).toMatchObject({ ok: true, code: 200, status: 'success', data: { a: 1 } });
     expect(seen[0]!.url).toBe('https://odoo.test/api/call');
     expect((seen[0]!.init!.headers as Record<string, string>)['authorization']).toBe(SECRET);
     expect(seen[0]!.init!.redirect).toBe('error');
@@ -41,6 +41,18 @@ describe('OdooClient', () => {
     const d1 = JSON.parse(seen[1]!.init!.body as string).params.data;
     expect([d0.platform, d0.device_token, d0.lang]).toEqual(['x', 'mine', 'en_US']);
     expect('device_token' in d1).toBe(false);
+  });
+
+  it('keeps flat envelope fields, accepts a non-error status, and reads error_code as the key', async () => {
+    const flat = await client(() => json({ result: { code: 200, status: 'success', registration_token: 't', current_step: 'x' } }))
+      .call('registration_start', {}, { lang: 'ar' });
+    expect(flat).toMatchObject({ ok: true, data: null, body: { registration_token: 't', current_step: 'x' } });
+    const multi = await client(() => json({ result: { code: 300, status: 'multi_account_required', selection_token: 's', accounts: [] } }))
+      .call('resolve_moodle_credentials', {}, { lang: 'ar' });
+    expect(multi).toMatchObject({ ok: true, code: 300, status: 'multi_account_required', body: { selection_token: 's' } });
+    const e = await client(() => json({ result: { code: 502, status: 'error', error_code: 'moodle_failed', message: 'm' } }))
+      .call('registration_complete', {}, { lang: 'ar' });
+    expect(e).toMatchObject({ ok: false, errorKey: 'moodle_failed', inDoubt: true });
   });
 
   it('refuses a callname outside the allowlist before any request', async () => {

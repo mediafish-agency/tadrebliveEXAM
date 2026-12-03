@@ -5,17 +5,19 @@ import { CsrfGuard } from './core/http/csrf.guard.js';
 import { closeDatabase } from './db/db.js';
 import { FilesModule } from './files/files.controller.js';
 import { HealthModule } from './health/health.module.js';
+import { IdentityModule } from './identity/identity.module.js';
 import { SessionModule } from './session/session.module.js';
 import { UpstreamModule } from './upstream.module.js';
 
 /**
  * Routes are declared with full paths ('api/...') on each controller. Global guards: CSRF on every non-GET, then a
- * per-IP rate limit (in memory: one BFF process, 03 D9). The per-phone limits of 05 §3 come with the M2 routes.
+ * per-IP rate limit (in memory: one BFF process, 03 D9). The per-phone and per-identifier limits of 05 §3 are in
+ * the identity routes (core/rate-limit.ts).
  */
 @Module({
   imports: [
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
-    UpstreamModule, SessionModule, HealthModule, FilesModule,
+    UpstreamModule, SessionModule, HealthModule, FilesModule, IdentityModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: CsrfGuard },

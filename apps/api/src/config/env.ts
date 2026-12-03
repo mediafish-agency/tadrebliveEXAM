@@ -3,6 +3,7 @@
  * The Odoo and Moodle URLs have NO default on purpose: a dev box must never reach production by accident
  * (hard rule 2). Every key is listed in deploy/api.env.example.
  */
+import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 
 /** An empty value in an env file (`KEY=`) counts as not set. */
@@ -34,6 +35,10 @@ const EnvSchema = z.object({
   /** the app's mf.mobile_app keypair (07 Q-P0-1: the same record as the app) */
   ODOO_PUBLIC_KEY: z.string().min(1),
   ODOO_SECRET_KEY: z.string().min(1),
+  /** instead of the three above: the mobile app's moodle.config.json, read as the app reads it (withAppOdooConfig) */
+  ODOO_APP_CONFIG: optionalText,
+  /** which of its environments; no default: the app's own file says live */
+  ODOO_ENV: z.enum(['test', 'live']).optional(),
   /** Moodle base URL (token.php, webservice/rest/server.php, webservice/pluginfile.php) */
   MOODLE_URL: httpUrl,
   MOODLE_SERVICE: z.string().default('moodle_mobile_app'),
@@ -49,12 +54,42 @@ const EnvSchema = z.object({
 export type Env = z.infer<typeof EnvSchema>;
 export const ENV_KEYS = Object.keys(EnvSchema.shape) as (keyof Env)[];
 
+type Source = Record<string, string | undefined>;
+
+/**
+ * Odoo's URL and keys from the mobile app's own moodle.config.json, chosen the way the app chooses them (APP
+ * src/core/services/odoo-api.ts: `odooenv` picks `<env>odooserverurl`, `<env>odooapppublickey`,
+ * `<env>odooappsecretkey`), so the keys are never copied into another file. A value set in the environment wins.
+ * `live` is production-only: a dev box never reaches the production Odoo (hard rule 2).
+ */
+export function withAppOdooConfig(source: Source): Source {
+  const path = source['ODOO_APP_CONFIG']?.trim();
+  if (!path) return source;
+  const which = source['ODOO_ENV'];
+  if (which !== 'test' && which !== 'live') throw new Error('ODOO_APP_CONFIG needs ODOO_ENV=test or ODOO_ENV=live');
+  if (which === 'live' && source['NODE_ENV'] !== 'production') throw new Error('ODOO_ENV=live is for production only');
+  let cfg: Record<string, unknown>;
+  try {
+    cfg = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  } catch {
+    // no parser message: it may quote part of the file, keys included
+    throw new Error(`ODOO_APP_CONFIG: cannot read ${path} as JSON`);
+  }
+  const from = (key: string) => (typeof cfg[key] === 'string' && cfg[key] !== '' ? (cfg[key] as string) : undefined);
+  return {
+    ...source,
+    ODOO_URL: source['ODOO_URL'] || from(`${which}odooserverurl`),
+    ODOO_PUBLIC_KEY: source['ODOO_PUBLIC_KEY'] || from(`${which}odooapppublickey`),
+    ODOO_SECRET_KEY: source['ODOO_SECRET_KEY'] || from(`${which}odooappsecretkey`),
+  };
+}
+
 let cached: Env | null = null;
 export function env(): Env {
-  if (!cached) cached = EnvSchema.parse(process.env);
+  if (!cached) cached = parseEnv(process.env);
   return cached;
 }
 
 /** Validate without caching (tests). */
-export const parseEnv = (source: Record<string, string | undefined>): Env => EnvSchema.parse(source);
+export const parseEnv = (source: Source): Env => EnvSchema.parse(withAppOdooConfig(source));
 export const isProd = (): boolean => env().NODE_ENV === 'production';
