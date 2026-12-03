@@ -1,4 +1,4 @@
-// Copied from ECMS Pro packages/shared/src/testids.ts (commit 22554e87), changed: the CMS ids only (the admin site's editor).
+// Copied from ECMS Pro packages/shared/src/testids.ts (commit 22554e87), changed: the CMS ids of exam's screens only (the page editor and the globals screens).
 /** data-testid values of the admin site's editor (apps/web/projects/admin). */
 export const TID = {
   cms: {
@@ -10,6 +10,6 @@ export const TID = {
     status: 'cms-status', saved: 'cms-saved', publish: 'cms-publish', publishNow: 'cms-publish-now',
     history: 'cms-history', restore: (versionNo: number) => `cms-restore-${versionNo}`, shareLink: 'cms-share-link', stale: 'cms-stale',
     mediaUpload: 'cms-media-upload', mediaItem: (id: number) => `cms-media-${id}`, mediaAlt: 'cms-media-alt',
-    nav: (key: string) => `cms-nav-${key}`,
+    nav: (key: string) => `cms-nav-${key}`, globalPublish: 'cms-global-publish', createSystemPage: (kind: string) => `cms-create-${kind}`,
   },
 } as const;

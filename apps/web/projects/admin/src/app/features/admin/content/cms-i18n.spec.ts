@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/web/src/app/features/admin/content/cms-i18n.spec.ts (commit 22554e87), changed: the keys of exam's screens (pages, media, the page editor); the globals screens' come with them.
+// Copied from ECMS Pro apps/web/src/app/features/admin/content/cms-i18n.spec.ts (commit 22554e87), changed: the keys of exam's screens (pages, media, the page editor, navigation, announcement, SEO defaults, error pages); no signup, consent, redirects or posts.
 /**
  * The `cms` translation scope (public/i18n/cms/{ar,en}.json) covers every key the CMS screens and the site editor use:
  * the literal keys found in the sources, and the keys they build at run time (status chips, save states, tabs,
@@ -7,9 +7,9 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CMS_PAGE_KINDS, CMS_PUBLISH_STATES, MARKDOWN_TOOLBAR, SECTION_BACKGROUNDS, SECTION_SPACINGS } from '@exam/shared';
+import { CMS_PAGE_KINDS, CMS_PUBLISH_STATES, MARKDOWN_TOOLBAR, SECTION_BACKGROUNDS, SECTION_SPACINGS, VERIFICATION_META_NAMES } from '@exam/shared';
 import { PREVIEW_DEVICES } from '../../../shared/site-editor/preview';
-import { CONTENT_NAV } from './content-meta';
+import { CONTENT_NAV, CONTENT_TOKENS, SOCIAL_KEYS, withTemplateTokens } from './content-meta';
 
 const APP = resolve(__dirname, '../../..');
 const I18N = resolve(APP, '../../public/i18n/cms');
@@ -65,6 +65,10 @@ function builtKeys(): string[] {
     ...MARKDOWN_TOOLBAR.map((a) => `md.${a}`),
     ...['unsupported', 'unreadable', 'too_large'].map((c) => `media.prepare.${c}`),
     ...['required', 'too_long', 'alt_missing', 'link_broken', 'link_unsafe', 'seo_title_long', 'seo_description_long'].map((c) => `publish.issue.${c}`),
+    ...['header', 'footer', 'contact', 'social'].map((t) => `navigation.tab.${t}`),
+    ...SOCIAL_KEYS.map((s) => `social.${s.key}`),
+    ...VERIFICATION_META_NAMES.map((n) => `seoDefaults.tag.${n.replace(/[^a-z]/g, '')}`),
+    ...['404', '500'].map((c) => `system.when.${c}`),
   ];
 }
 
@@ -80,6 +84,12 @@ describe('cms translation scope', () => {
   it('every key the sources use exists', () => {
     const missing = [...literalKeys(), ...builtKeys()].filter((k) => !ar.has(k));
     expect(missing).toEqual([]);
+  });
+
+  it('writes the content placeholders as [page], [site]: Transloco would take {{page}} for its own param (and loop on it)', () => {
+    const re = new RegExp(`\\{\\{\\s*(${CONTENT_TOKENS.join('|')})\\s*\\}\\}`);
+    for (const [k, v] of [...ar, ...en]) expect(re.test(v), k).toBe(false);
+    expect(withTemplateTokens(ar.get('seoDefaults.titleTemplateInvalid')!)).toContain('{{page}}');
   });
 
   it('no empty texts, and the same {{params}} in both languages', () => {
