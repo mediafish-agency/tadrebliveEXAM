@@ -31,7 +31,7 @@ describe('links', () => {
     expect(isBrokenLink('/en/nothing', pages, anchors)).toBe(true);
     expect(isBrokenLink('#faq', pages, anchors)).toBe(false);
     expect(isBrokenLink('#missing', pages, anchors)).toBe(true);
-    for (const ok of ['/learn', '/learn/login?next=1', '/robots.txt', '/sitemap.xml', '/files/p/ab/x.webp']) {
+    for (const ok of ['/learn', '/learn/login?next=1', '/robots.txt', '/sitemap.xml', '/files/p/ab/x.webp', '/courses/physics-1', '/en/courses/physics-1']) {
       expect(isBrokenLink(ok, pages, anchors), ok).toBe(false);
     }
     expect(isBrokenLink('/learner', pages, anchors)).toBe(true);

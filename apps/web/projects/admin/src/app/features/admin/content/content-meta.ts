@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/web/src/app/features/admin/content/content-meta.ts (commit 22554e87), changed: exam: no blog, help, redirects, legal, signup texts or consent screens (the consent banner comes with tracking, M6); every page lives at /<slug>.
+// Copied from ECMS Pro apps/web/src/app/features/admin/content/content-meta.ts (commit 22554e87), changed: exam: no blog, help, redirects, legal, signup texts or consent screens (the consent banner comes with tracking, M6); every page lives at /<slug>, a course page at /courses/<the course slug>.
 /** Pure data of the content screens (menu order, the footer's social profiles, the kinds a new page may have), kept apart from the components so specs read them without Angular. */
 import type { CmsPageKind, SocialGlobal } from '@exam/shared';
 
@@ -55,6 +55,8 @@ export const NEW_PAGE_KINDS: readonly { kind: CmsPageKind; prefix: string; slug?
   { kind: 'landing', prefix: '' },
   { kind: 'about', prefix: '' },
   { kind: 'contact', prefix: '' },
+  // sections under a chosen course's page: the rest of the address is the course's (the Courses screen)
+  { kind: 'course', prefix: 'courses/' },
   { kind: 'home', prefix: '', slug: 'home' },
 ];
 
