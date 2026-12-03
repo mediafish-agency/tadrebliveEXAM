@@ -1,0 +1,31 @@
+# secrets / local (00-environment-check §6: credentials never enter git)
+Cereditional.txt
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.jks
+
+# deps & builds
+node_modules
+dist/
+.angular/
+.deploy/
+coverage/
+*.tsbuildinfo
+
+# e2e
+test-results/
+playwright-report/
+
+# os/editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# empty tool folders
+.agents/
+.aws/
+.codex/

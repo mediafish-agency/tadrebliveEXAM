@@ -1,0 +1,32 @@
+# Required on main (M1). Typecheck stands in for lint until the web app brings ESLint (M2).
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  api:
+    runs-on: ubuntu-24.04
+    services:
+      db:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: exam_app
+          POSTGRES_PASSWORD: exam_dev_pw
+          POSTGRES_DB: exam
+        ports: ['5434:5432']
+        options: >-
+          --health-cmd "pg_isready -U exam_app -d exam" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: bash -n scripts/deploy.sh scripts/release.sh deploy/exam-backup.sh

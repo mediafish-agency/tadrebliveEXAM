@@ -1,0 +1,21 @@
+# /etc/systemd/system/exam-backup.service (+ exam-backup.timer). Pattern: ECMS Pro ecms-backup units.
+[Unit]
+Description=exam.tadreb.live nightly database backup (pg_dump)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=exam
+Group=exam
+EnvironmentFile=/etc/exam/api.env
+# optional off-site copy: OFFSITE_REMOTE=<rclone crypt remote>: (and RCLONE_CONFIG); without the file it is skipped
+EnvironmentFile=-/etc/exam/backup.env
+ExecStart=/usr/local/bin/exam-backup.sh
+Nice=19
+IOSchedulingClass=idle
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/backups/exam

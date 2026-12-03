@@ -1,0 +1,26 @@
+# /etc/systemd/system/exam-api.service. From ECMS Pro deploy/systemd/ecms-api.service, sized for a 2 vCPU / 4 GB box.
+[Unit]
+Description=exam.tadreb.live BFF
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=exam
+Group=exam
+WorkingDirectory=/srv/exam/current/apps/api
+EnvironmentFile=/etc/exam/api.env
+ExecStart=/usr/bin/node --max-old-space-size=1024 --enable-source-maps dist/main.js
+Restart=always
+RestartSec=3
+# SIGTERM → app.close() drains requests in flight; one that hangs is killed after this
+TimeoutStopSec=20s
+MemoryHigh=1.2G
+MemoryMax=1.5G
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

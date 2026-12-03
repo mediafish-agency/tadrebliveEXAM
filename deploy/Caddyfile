@@ -1,0 +1,29 @@
+# /etc/caddy/Caddyfile on the app VPS (or an import of it). EXAM_HOST is set in Caddy's environment:
+# exam.tadreb.live in production, the staging name on staging. M1 serves the BFF only; the SPA (/learn/*, M2) and
+# the public pages (site-kit, M3) are added by the milestone that builds them. Headers per 05 §3.
+{$EXAM_HOST} {
+	encode zstd gzip
+
+	header {
+		# HSTS preload and includeSubDomains only after the staging soak (05 §3)
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+	# `?` = only when the BFF did not send its own (the file proxy sends a stricter sandbox CSP)
+	header ?X-Frame-Options "DENY"
+	header ?Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+
+	handle /api/* {
+		request_body {
+			max_size 2MB
+		}
+		reverse_proxy 127.0.0.1:3100
+	}
+
+	handle {
+		respond 404
+	}
+}

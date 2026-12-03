@@ -1,0 +1,29 @@
+{
+  "name": "tadreblive-exam",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.22.3 <23"
+  },
+  "scripts": {
+    "build": "npm run build -w @exam/api",
+    "typecheck": "tsc -p apps/api/tsconfig.json --noEmit",
+    "test": "vitest run",
+    "dev": "npm run dev -w @exam/api",
+    "db:up": "docker compose up -d db",
+    "db:generate": "npm run db:generate -w @exam/api",
+    "migrate": "npm run migrate -w @exam/api",
+    "release": "bash scripts/release.sh",
+    "deploy": "bash scripts/deploy.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "typescript": "6.0.3",
+    "vitest": "5.0.3"
+  }
+}

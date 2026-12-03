@@ -1,0 +1,9 @@
+[Unit]
+Description=Run the exam.tadreb.live backup daily at 01:00 UTC (after ECMS's 00:30)
+
+[Timer]
+OnCalendar=*-*-* 01:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
