@@ -3,6 +3,7 @@
 # Runs as user exam (exam-backup.service) with /etc/exam/api.env: DATABASE_URL (+ DB_SSL_CA) is the connection.
 # Off-site copy (optional): OFFSITE_REMOTE must name an rclone `crypt` remote over DigitalOcean Spaces, so nothing
 # leaves the box unencrypted (ECMS Pro deploy/ecms-backup.sh rule); the bucket's lifecycle rule expires copies (90 days).
+# The uploaded images (FILES_DIR, content-addressed: a name never changes content) are copied there too, never deleted.
 # Exit 1 when the dump or a configured off-site copy fails. Never prints the connection string.
 set -uo pipefail
 BACKUP_ROOT=${BACKUP_ROOT:-/var/backups/exam}
@@ -43,6 +44,10 @@ if [ -n "$OFFSITE_REMOTE" ] && [ -f "$OUT" ]; then
     log "offsite: copied"
   else
     log "ERROR: offsite copy failed"; FAIL=1
+  fi
+  if [ "$RTYPE" = crypt ] && [ -d "${FILES_DIR:-}" ]; then
+    if nice -n 19 rclone copy --log-level NOTICE "$FILES_DIR" "${OFFSITE_REMOTE%/}/files/"; then log "offsite: files copied"
+    else log "ERROR: offsite files copy failed"; FAIL=1; fi
   fi
 fi
 exit $FAIL

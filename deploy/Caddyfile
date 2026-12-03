@@ -18,6 +18,28 @@
 	header ?Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
 }
 
+# Uploaded images (03 D10; ECMS Pro deploy/caddy/files.caddy): content-addressed under FILES_DIR (the BFF writes
+# p/<aa>/<sha256>-<w>.<ext>). Only PNG, JPEG and WebP names of letters, digits, `_` and `-`; a name never changes
+# content, so a hit is immutable. A file is never run or framed (nosniff, CSP sandbox). A miss is a 404, never cached.
+(files) {
+	handle_path /files/* {
+		root * /var/lib/exam/files
+		header Content-Security-Policy "default-src 'none'; sandbox"
+		@media {
+			path_regexp media ^/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*\.(webp|jpe?g|png)$
+			file
+		}
+		handle @media {
+			header Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+		handle {
+			header Cache-Control "no-store"
+			respond 404
+		}
+	}
+}
+
 # A file of the release's build, else index.html (Angular routes it). Content-hashed files are immutable only when they
 # exist: a chunk gone with an older release falls through to index.html, which is never cached a year under the chunk's
 # name. Pattern: ECMS Pro caddy/spa.caddy.
@@ -49,6 +71,7 @@
 		}
 		reverse_proxy 127.0.0.1:3100
 	}
+	import files
 
 	# The student SPA. Turnstile's script and frame come from Cloudflare.
 	redir /learn /learn/ 308
@@ -68,18 +91,21 @@
 	import security_headers
 
 	handle /api/admin/* {
+		# an image upload: the original and its variants, 2 MB each (MEDIA_LIMITS)
 		request_body {
-			max_size 2MB
+			max_size 12MB
 		}
 		reverse_proxy 127.0.0.1:3100
 	}
 	handle /api/* {
 		respond 404
 	}
+	# the editor shows the library's images on this origin too
+	import files
 
 	handle {
 		root * /srv/exam/current/apps/web/admin
-		header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none'"
+		header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none'"
 		header X-Robots-Tag "noindex, nofollow"
 		import spa_files
 	}

@@ -12,6 +12,7 @@
     "preadmin": "node ../../scripts/sync-taiga-icons.mjs"
   },
   "dependencies": {
+    "@exam/shared": "0.1.0",
     "@angular/cdk": "22.2.1",
     "@angular/common": "22.2.1",
     "@angular/compiler": "22.2.1",

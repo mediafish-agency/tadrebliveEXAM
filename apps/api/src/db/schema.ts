@@ -1,9 +1,12 @@
 /**
- * BFF tables (03-architecture §5). Only what a shipped route uses: `session`, and the admin site's accounts,
- * sessions and audit (M3, 03 D6); idempotency_key (M4), attribution and tracking_outbox (M6) and audit (M2) are
+ * BFF tables (03-architecture §5). Only what a shipped route uses: `session`, the admin site's accounts, sessions and
+ * audit (M3, 03 D6), the course offer (D4) and the website's content (D10, tables of ECMS Pro platform.schema.ts);
+ * idempotency_key (M4), attribution and tracking_outbox (M6) and audit (M2) are
  * added by the milestone that first writes them.
  */
-import { bigint, boolean, index, integer, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { bigint, boolean, check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import type { CmsGlobalKey, CmsMediaMime, CmsMediaSource, CmsMediaVariant, CmsPageKind, CmsPageNav, CmsPageStatus, L, SitePageDoc } from '@exam/shared';
 
 export const session = pgTable('session', {
   /** sha256 (hex) of the cookie value: a database leak gives no live cookie */
@@ -84,3 +87,84 @@ export const webCourse = pgTable('web_course', {
 });
 
 export type WebCourseRow = typeof webCourse.$inferSelect;
+
+/* ------------------------------------------------------------------ website content (03 D10) */
+// Tables of ECMS Pro apps/api/src/db/platform.schema.ts (commit 22554e87), changed: exam page kinds and global keys,
+// admin columns reference admin_user, no posts / categories / redirects.
+
+const ts = () => timestamp({ withTimezone: true });
+const emptyL = { ar: '', en: '' };
+
+/** The site's pages. `draft` ({sections, seo}) is capped at 256 KB of JSON; `published_version_id` points at an immutable version. */
+export const cmsPages = pgTable('cms_pages', {
+  id: integer().primaryKey().generatedByDefaultAsIdentity(),
+  slug: text().notNull().unique(),
+  kind: text().$type<CmsPageKind>().notNull(),
+  title: jsonb().$type<L>().notNull(),
+  nav: jsonb().$type<CmsPageNav>().notNull().default(sql`'{"header":false,"footer":false,"order":0}'::jsonb`),
+  langs: text().array().notNull().default(sql`'{ar,en}'::text[]`),
+  draft: jsonb().$type<SitePageDoc>().notNull().default(sql`'{"sections":[],"seo":{"title":{"ar":"","en":""},"description":{"ar":"","en":""},"ogImageMediaId":null,"noindex":false}}'::jsonb`),
+  draftRev: integer().notNull().default(1),
+  draftUpdatedAt: ts().notNull().defaultNow(),
+  draftUpdatedBy: integer().references(() => adminUser.id, { onDelete: 'set null' }),
+  publishedVersionId: integer(),
+  publishAt: ts(),
+  legalVersion: text(),
+  status: text().$type<CmsPageStatus>().notNull().default('draft'),
+  createdAt: ts().notNull().defaultNow(),
+  updatedAt: ts().notNull().defaultNow(),
+}, (t) => [
+  check('cms_pages_kind_chk', sql`${t.kind} in ('home','about','contact','landing','standard','system_404','system_500')`),
+  check('cms_pages_status_chk', sql`${t.status} in ('draft','published','scheduled','archived')`),
+  check('cms_pages_draft_size_chk', sql`octet_length(${t.draft}::text) <= 262144`),
+]);
+
+/** Immutable published versions (an UPDATE raises: trigger in migration 0003); the last 30 per page are kept. */
+export const cmsPageVersions = pgTable('cms_page_versions', {
+  id: integer().primaryKey().generatedByDefaultAsIdentity(),
+  pageId: integer().notNull().references(() => cmsPages.id, { onDelete: 'cascade' }),
+  versionNo: integer().notNull(),
+  doc: jsonb().$type<SitePageDoc & { title?: L }>().notNull(),
+  publishedAt: ts().notNull().defaultNow(),
+  publishedBy: integer().references(() => adminUser.id, { onDelete: 'set null' }),
+  note: text(),
+}, (t) => [uniqueIndex('cms_page_versions_page_no_uq').on(t.pageId, t.versionNo)]);
+
+export const cmsGlobals = pgTable('cms_globals', {
+  key: text().$type<CmsGlobalKey>().primaryKey(),
+  draft: jsonb().notNull().default({}),
+  draftRev: integer().notNull().default(1),
+  draftUpdatedAt: ts().notNull().defaultNow(),
+  draftUpdatedBy: integer().references(() => adminUser.id, { onDelete: 'set null' }),
+  published: jsonb(),
+  publishedAt: ts(),
+  publishedBy: integer().references(() => adminUser.id, { onDelete: 'set null' }),
+}, (t) => [check('cms_globals_key_chk', sql`${t.key} in ('nav','footer','seo_defaults','announcement','consent_texts','contact','social')`)]);
+
+/** Uploaded images (PNG / JPEG / WebP only), content-addressed under /files/p/…; deleted only when unused. */
+export const cmsMedia = pgTable('cms_media', {
+  id: integer().primaryKey().generatedByDefaultAsIdentity(),
+  sha256: text().notNull().unique(),
+  mime: text().$type<CmsMediaMime>().notNull(),
+  width: integer().notNull(),
+  height: integer().notNull(),
+  bytes: integer().notNull(),
+  variants: jsonb().$type<CmsMediaVariant[]>().notNull().default(sql`'[]'::jsonb`),
+  ogVariant: jsonb().$type<CmsMediaVariant>(),
+  alt: jsonb().$type<L>().notNull().default(emptyL),
+  focal: jsonb().$type<{ x: number; y: number }>(),
+  source: text().$type<CmsMediaSource>().notNull().default('upload'),
+  createdBy: integer().references(() => adminUser.id, { onDelete: 'set null' }),
+  createdAt: ts().notNull().defaultNow(),
+  deletedAt: ts(),
+}, (t) => [
+  check('cms_media_mime_chk', sql`${t.mime} in ('image/png','image/jpeg','image/webp')`),
+  check('cms_media_source_chk', sql`${t.source} in ('upload','youtube_poster')`),
+]);
+
+/** The site server's cache epoch ('platform' scope only), bumped in the publishing transaction. */
+export const siteState = pgTable('site_state', {
+  scopeKey: text().primaryKey(),
+  epoch: bigint({ mode: 'number' }).notNull().default(0),
+  publishedAt: ts(),
+});

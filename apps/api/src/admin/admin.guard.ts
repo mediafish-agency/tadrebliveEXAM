@@ -1,6 +1,7 @@
 import { type CanActivate, createParamDecorator, type ExecutionContext, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
 import { apiError } from '../core/http/errors.js';
+import { setContextAdmin } from '../core/request-context.js';
 import { AdminSessionService, type CurrentAdminInfo } from './admin-session.service.js';
 
 type WithAdmin = Request & { examAdmin?: CurrentAdminInfo };
@@ -15,6 +16,7 @@ export class AdminGuard implements CanActivate {
     const admin = await this.sessions.load(req);
     if (!admin) throw apiError(401, 'admin_login_required');
     req.examAdmin = admin;
+    setContextAdmin(admin.id);
     return true;
   }
 }

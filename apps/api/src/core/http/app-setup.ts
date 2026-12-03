@@ -1,8 +1,9 @@
-// Copied from ECMS Pro apps/api/src/core/http/app-setup.ts (commit 22554e87), unchanged.
+// Copied from ECMS Pro apps/api/src/core/http/app-setup.ts (commit 22554e87), changed: the request context of the copied CMS (request-context.ts).
 /** Express-level setup shared by main.ts and the integration tests. */
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
+import { requestContext } from '../request-context.js';
 import { drainOnClose } from './drain.js';
 
 export function configureApp(app: NestExpressApplication): NestExpressApplication {
@@ -11,6 +12,7 @@ export function configureApp(app: NestExpressApplication): NestExpressApplicatio
   app.disable('x-powered-by');
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cookieParser());
+  app.use(requestContext);
   app.useBodyParser('json', { limit: '1mb' });
   app.enableShutdownHooks();
   // app.close() waits for the requests in flight, never for idle keep-alive connections (see drain.ts)
