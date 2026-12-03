@@ -4,10 +4,12 @@
   "private": true,
   "scripts": {
     "ng": "ng",
-    "start": "ng serve",
-    "build": "ng build",
+    "start": "ng serve web",
+    "build": "ng build web && ng build admin",
     "prebuild": "node ../../scripts/sync-taiga-icons.mjs",
-    "prestart": "node ../../scripts/sync-taiga-icons.mjs"
+    "prestart": "node ../../scripts/sync-taiga-icons.mjs",
+    "admin": "ng serve admin",
+    "preadmin": "node ../../scripts/sync-taiga-icons.mjs"
   },
   "dependencies": {
     "@angular/cdk": "22.2.1",

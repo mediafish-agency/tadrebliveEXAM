@@ -19,3 +19,16 @@ describe('public/i18n', () => {
     for (const l of ['ar', 'en']) expect([...keys].filter((k) => !has(lang(l), k)), l).toEqual([]);
   });
 });
+
+describe('projects/admin/public/i18n', () => {
+  it('has every key the admin code names, in Arabic and in English', () => {
+    const admin = join(web, 'projects/admin');
+    const words = (l: string) => JSON.parse(readFileSync(join(admin, `public/i18n/${l}.json`), 'utf8')) as Record<string, unknown>;
+    const code = sources(join(admin, 'src/app')).join('\n');
+    const keys = new Set([...code.matchAll(/'((?:app|common|login|courses|errors)\.[a-z_]*[a-z])'/g)].map((m) => m[1]!));
+    for (const m of code.match(/const ADMIN_ERRORS[^=]*= new Set\(\[([^\]]+)\]/)![1]!.matchAll(/'([a-z_]+)'/g)) keys.add(`errors.${m[1]}`);
+    keys.add('errors.unknown');
+    expect(keys.size).toBeGreaterThan(40);
+    for (const l of ['ar', 'en']) expect([...keys].filter((k) => !has(words(l), k)), l).toEqual([]);
+  });
+});
