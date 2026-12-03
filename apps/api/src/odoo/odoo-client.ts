@@ -27,6 +27,8 @@ export const ODOO_CALLS = [
   'get_countries', 'get_country_states', 'get_education_options',
   // catalog
   'get_courses_subscription_info', 'get_course_subscription_info', 'get_course_subscription_status',
+  // the website's public catalog (mf_lms_exam_web, 03 D4): not an app call
+  'get_web_catalog',
   // commerce
   'add_cart_line', 'update_cart_line', 'remove_cart_line', 'get_cart_summary', 'checkout_cart',
   'select_payment_method', 'init_cart_payment', 'poll_cart_payment', 'activate_coupon_code',
@@ -36,7 +38,7 @@ export type OdooCallName = (typeof ODOO_CALLS)[number];
 /** Calls that never change state. Every other call is treated as a write (in doubt on failure): the safe default. */
 const READ_CALLS: ReadonlySet<OdooCallName> = new Set([
   'get_countries', 'get_country_states', 'get_education_options', 'registration_resume', 'forgot_password_phones', 'account_phones', 'get_courses_subscription_info',
-  'get_course_subscription_info', 'get_course_subscription_status', 'get_cart_summary', 'poll_cart_payment',
+  'get_course_subscription_info', 'get_course_subscription_status', 'get_cart_summary', 'poll_cart_payment', 'get_web_catalog',
 ]);
 export const isWriteCall = (c: OdooCallName): boolean => !READ_CALLS.has(c);
 

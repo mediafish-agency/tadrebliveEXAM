@@ -42,8 +42,6 @@ beforeAll(async () => {
   schema = await import('../src/db/schema.js');
   box = await import('../src/core/crypto/secret-box.js');
   sess = await import('../src/session/session.service.js');
-  const { migrate } = await import('drizzle-orm/node-postgres/migrator');
-  await migrate(db.database().db, { migrationsFolder: new URL('../drizzle', import.meta.url).pathname });
   const { Test } = await import('@nestjs/testing');
   const { AppModule } = await import('../src/app.module.js');
   const { configureApp } = await import('../src/core/http/app-setup.js');

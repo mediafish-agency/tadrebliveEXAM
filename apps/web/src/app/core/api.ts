@@ -18,14 +18,15 @@ export interface ApiError {
   details: Record<string, unknown>;
 }
 
-export function apiError(e: unknown): ApiError {
+/** `known`: the codes the calling app has words for (the admin site has its own). */
+export function apiError(e: unknown, known: ReadonlySet<string> = KNOWN): ApiError {
   const res = e instanceof HttpErrorResponse ? e : null;
   const body = (res?.error ?? null) as { code?: unknown; details?: unknown } | null;
   let code = typeof body?.code === 'string' ? body.code : null;
   // no BFF body: the network (status 0), Nest's own throttler (429) or a proxy page
   code ??= !res || res.status === 0 ? 'network' : res.status === 429 ? 'too_many_attempts' : 'unknown';
   const details = body?.details && typeof body.details === 'object' ? (body.details as Record<string, unknown>) : {};
-  return { key: `errors.${KNOWN.has(code) ? code : 'unknown'}`, code, details };
+  return { key: `errors.${known.has(code) ? code : 'unknown'}`, code, details };
 }
 
 /** Transloco params of an error: the wait of a lock in whole minutes. */

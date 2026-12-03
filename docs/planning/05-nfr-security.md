@@ -52,6 +52,12 @@ Where the build differs from the table above:
 **Authentication and session**
 - Opaque 256-bit session id in `__Host-exam_sid` (HttpOnly, Secure, SameSite=Lax, Path=/). Rotated at login; 30-day sliding lifetime; 12 h idle.
 - Logout deletes the server row only. **The Moodle token is never revoked by the web** (it is shared with the app).
+- **Admin site (added 2026-12-03, 03 D6):**
+  - a separate `__Host-` cookie on admin.exam.tadreb.live only, 8 h idle and 24 h maximum;
+  - password (ECMS `password.ts` hashing) **and** an authenticator-app code (TOTP) on every login;
+  - the TOTP secret is stored encrypted with the BFF's secret box;
+  - admin routes (`/api/admin/*`, `/__preview/*`) are refused on the public host, and student routes are refused on the admin host;
+  - every login, publish, course change and account change writes `admin_audit`.
 
 **Rate limits in the BFF** (target; the OTP values reuse ECMS `otp-policy.ts`)
 
@@ -62,6 +68,7 @@ Where the build differs from the table above:
 | Login | 5 per 15 min, then a 15-min lock with the same generic message | 30 per 15 min |
 | Activation code | 5 per hour per account | 20 per day |
 | Registration start | — | 10 per hour |
+| Admin login (password + code) | 5 per 15 min per email, then a 15-min lock | 20 per 15 min |
 
 A **Turnstile challenge** comes before every OTP send and after 3 failed logins.
 

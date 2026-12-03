@@ -5,6 +5,7 @@ process.env.NODE_ENV ??= 'test';
 process.env.DATABASE_URL ??= 'postgres://exam_app:exam_dev_pw@localhost:5434/exam';
 process.env.EXAM_SECRET_KEY ??= Buffer.alloc(32, 7).toString('base64');
 process.env.PUBLIC_ORIGIN ??= 'https://exam.test';
+process.env.ADMIN_ORIGIN ??= 'https://admin.exam.test';
 process.env.ODOO_URL ??= 'https://odoo.test';
 process.env.ODOO_PUBLIC_KEY ??= 'test-public-key';
 process.env.ODOO_SECRET_KEY ??= 'test-secret-key';

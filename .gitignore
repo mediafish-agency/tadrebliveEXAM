@@ -10,6 +10,7 @@ Cereditional.txt
 # deps & builds
 node_modules
 dist/
+dist-admin/
 .angular/
 .deploy/
 coverage/

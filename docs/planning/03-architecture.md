@@ -4,10 +4,20 @@
 
 ## 1. Shape in one paragraph
 
-exam.tadreb.live is one domain with three parts:
-- **public pages**, server-rendered by the ECMS site-kit, for SEO and speed;
-- **a student portal**, an Angular SPA in the ECMS UI, for register, login, cart, payment and exams;
-- **a BFF** (NestJS), which is the only thing that talks to Odoo and Moodle.
+exam.tadreb.live is one domain with three parts, plus an admin site:
+- **public pages**, server-rendered by the ECMS site-kit, for SEO and speed. Visitors land on this professional website, never straight on a login page. Its pages are **edited in the admin site** (D10);
+- **a student portal**, an Angular SPA in the ECMS UI under `/learn/`, for register, login, cart, payment and exams. It is reached from the site's "Log in" and "Register" buttons;
+- **a BFF** (NestJS), which is the only thing that talks to Odoo and Moodle;
+- **admin.exam.tadreb.live**, where staff choose which courses the website offers (D4) and edit the site's pages (D10). It has its own admin accounts (D6).
+
+> **Changed 2026-12-03 by the owner:**
+> - The public website comes first.
+> - The admin site is in the MVP.
+> - The course choice lives in the exam database.
+> - The site's content is editable.
+> - Visitors see public prices.
+>
+> This changes D4 and D6 and adds D10. The flows themselves stay those of the mobile app (02).
 
 **The BFF acts as one more copy of the mobile app, running on a server:**
 - It uses the **same `mf.mobile_app` record** and the same `/api/call` endpoints for identity and commerce.
@@ -15,7 +25,7 @@ exam.tadreb.live is one domain with three parts:
 - It keeps every secret (app keypair, Moodle token, device token) in a server-side session, and **takes the student's identity from Moodle, never from the browser**.
 
 **New code in other systems:**
-- one small Odoo module (`mf_lms_exam_web`) for catalog curation, public prices, an allowlisted payment return URL and attribution fields;
+- one small Odoo module (`mf_lms_exam_web`) for public prices (`get_web_catalog`), an allowlisted payment return URL and attribution fields;
 - a security-fix track (M0) for pre-existing issues.
 
 **Moodle needs no new plugin for the MVP.**
@@ -107,9 +117,19 @@ flowchart TB
 
 | Path | Served by |
 |---|---|
-| `/`, `/courses/<slug>`, `/c/<category-slug>`, `/sitemap.xml`, `/robots.txt` | site-kit |
+| `/` and every CMS page, `/courses/<slug>`, `/en/…`, `/sitemap.xml`, `/robots.txt` | site server (site-kit, D10) |
 | `/learn/*` | SPA (shell from Caddy, assets from the CDN) |
-| `/api/*` | BFF |
+| `/files/*` | Caddy, from the media directory (immutable) |
+| `/api/*` | BFF (student routes only) |
+
+**Routes on admin.exam.tadreb.live** (D6)
+
+| Path | Served by |
+|---|---|
+| `/` and every admin screen | admin SPA (`apps/admin`) |
+| `/api/admin/*` | BFF (admin routes; refused on the public host) |
+| `/__preview/*` | BFF (draft rendering for the editor, D10) |
+| `/files/*` | Caddy, from the media directory |
 
 **What the BFF database holds**
 - `session`: hashed id, `moodle_user_id`, encrypted Moodle token, encrypted device token, quiz preflight data, created and last-seen times, IP hash.
@@ -117,10 +137,13 @@ flowchart TB
 - `tracking_outbox`: event id, payload, state, attempts.
 - `audit`: login, payment init, attempt submit.
 - `attribution`: first-touch UTM and click ids per browser, until registration.
+- `web_course`: the chosen courses and their web texts (D4).
+- `admin_user`, `admin_audit`: admin accounts (password hash, encrypted TOTP secret) and their actions (D6).
+- `cms_pages`, `cms_page_versions`, `cms_globals`, `cms_media`, `site_state`: the website's content (D10).
 
-**Not in the BFF database:** prices, courses, carts, accounts. They stay in Odoo; there is no second copy.
+**Not in the BFF database:** prices, course names of record, carts, student accounts. They stay in Odoo; there is no second copy.
 
-## 4. The nine decisions
+## 4. The decisions (D1–D9 approved 2026-12-03; D10 added the same day)
 
 ### D1 — Identity (FR-2)
 
@@ -172,17 +195,28 @@ flowchart TB
 | B. A BFF table plus a new admin.exam.tadreb.live UI | Best editing UX | A second catalog to keep in sync with Odoo/Moodle. Needs a whole admin app and staff auth. |
 | C. Moodle course custom fields or tags | Lives next to the content | The BFF would read the Moodle catalog with a privileged token. Prices still live in Odoo. Two places. |
 
-**Recommendation: A.**
+~~Recommendation: A.~~ **Decided 2026-12-03 by the owner: B.** The choice is kept in the exam database and edited at admin.exam.tadreb.live (D6).
 
-**Fields:**
-- **Category and course:** `web_published`, `web_sequence`, `web_slug` (unique per instance), `web_title`, `web_summary` (HTML), `web_seo_title`, `web_seo_description`, `web_image`.
-- **Quiz node** (on `mf.moodle.course.content`): `web_app_only`.
+**What the exam database holds per chosen course** (`web_course`, keyed by the Moodle course id):
+- published, sequence, slug;
+- title and summary `{ar, en}` (empty = the Odoo name);
+- image (D10 media library);
+- SEO title and description;
+- per-quiz `app_only` flags (D7).
 
-**Endpoints:**
-- `get_web_catalog`: published categories and courses with **public base prices**. It is a new read-only call because pricing needs a known student today (`CS:369-383`).
-- Logged-in students get personal prices from the existing `get_courses_subscription_info`.
+**What it never holds:** names of record, prices, groups, enrolments. These are read live from Odoo and Moodle with the app's own calls (02).
 
-**Enforcement:** the BFF refuses every course and quiz that is not published, on every route.
+**One new Odoo call** (in `mf_lms_exam_web`): `get_web_catalog`.
+- It is read-only and returns the app's Moodle instance's courses that have online subscriptions on: Moodle id, name, category, and every online subscription price line.
+- It has the same shape as `_cs_serialize_price(with_group=True)`, without the per-student group filter of `_cs_available_prices_for` (`CS:477-497`).
+- It feeds two things: the admin's course picker and the public prices (visitors see "from" the lowest line).
+- The BFF caches it for 60 s and serves it stale for up to 24 h (05).
+- It is needed because pricing needs a known student today (`CS:369-383`), and no existing call returns prices without one. The developer API's `get_catalog` has courses but no prices: `mf_lms_api_developer/models/developer_api_service.py:286`.
+- Logged-in students still get their personal prices from the existing `get_courses_subscription_info`.
+
+**Enforcement:** the BFF refuses every course and quiz that is not chosen and published, on every route. This covers the catalog, course pages, cart lines, My courses and the exam player. A student enrolled in other courses through the app sees only the chosen ones on the web.
+
+**Until `get_web_catalog` ships:** the site shows the chosen courses with "prices after login", and the admin types the Moodle course id by hand.
 
 ### D5 — Web payments (FR-4)
 
@@ -215,7 +249,24 @@ flowchart TB
 | B. admin.exam.tadreb.live in the ECMS stack, with staff SSO through `mf_lms_auth` OAuth2 (`LMS/mf_lms_auth/controllers/oauth.py`), writing through Odoo | Marketing-friendly UI | A second app to secure and deploy. Every write still goes to Odoo. |
 | C. Use the Moodle admin | — | Wrong system for prices, students and marketing |
 
-**Recommendation: A** (pushback on the brief). Build B in Phase 2 **only if** marketing staff find the Odoo forms a real bottleneck. The DNS name can be reserved now.
+~~Recommendation: A~~ (pushback on the brief). **Decided 2026-12-03 by the owner: an admin site in the MVP**, a variant of B with its own admin accounts instead of Odoo SSO.
+
+**Accounts**
+- Admins log in with email, password and a 6-digit authenticator-app code (TOTP).
+- Accounts are created on the server with `npm run admin -- create <email>`. There is no self-service sign-up and no password reset by email; an operator resets them with the same command.
+- The code is copied from ECMS Pro: `apps/api/src/auth/password.ts`, `totp.ts`, `totp.service.ts`, `cli/platform-admin.ts`.
+
+**Sessions:** a separate host-only cookie on admin.exam.tadreb.live (never sent to exam.tadreb.live). It has a shorter lifetime than a student session. Same-origin and CSRF checks run against the admin origin.
+
+**Limits and audit:** per-IP and per-email login limits (05 §3). An `admin_audit` row is written for every login, publish, course change and account change.
+
+**What admins can edit:**
+- the chosen courses (D4);
+- the site's pages, header, footer and images (D10).
+
+Prices, students, payments and enrolments stay in Odoo and are not editable here. Staff use the Odoo backend for those, as today.
+
+**App:** `apps/admin` is an Angular + Taiga app. It shares `apps/web`'s core (i18n, Taiga setup, API interceptor) and hosts the ECMS page editor (D10). It is served at the root of admin.exam.tadreb.live with `robots: noindex`.
 
 ### D7 — Content protection
 
@@ -271,6 +322,43 @@ flowchart TB
 - Nightly `pg_dump` to Spaces.
 
 **DNS:** `exam.tadreb.live` and `admin.exam.tadreb.live` A records point to the app VPS. The Moodle nginx wildcard redirect (`Custommodules/tadreb.live.conf:52-63`) matters only if a wildcard DNS record points to the Moodle host (00 V6).
+
+### D10 — Website content (added 2026-12-03 by the owner)
+
+| Option | For | Against |
+|---|---|---|
+| A. Pages fixed in code; only the course list is edited in the admin site | Fastest to launch | Every text change needs a developer and a release |
+| **B. ECMS Pro's page system (CMS), copied for one site** | Staff edit pages, header, footer and images without a release. The block catalog, renderer, editor with live preview, autosave, publish and version history already exist and are tested in ECMS. | About 21,000 lines to copy (mostly as-is); about a dozen API files need rewiring away from ECMS tenancy |
+
+**Decided: B** (the owner's choice).
+
+**What is copied** (provenance header on each file, as in M1):
+- **Shared:** the block catalog and schemas (`packages/shared/src/site/blocks.ts`, `cms.ts`, richtext, seo).
+- **API:**
+  - pages and globals services with draft → publish → version history;
+  - the publish check;
+  - preview tokens;
+  - the media library (images prepared in the browser, checked and stored on the server's disk by content hash, served by Caddy at `/files/*`);
+  - the site server (`node:http`, in-memory snapshot of published content, LRU HTML cache, purge on publish).
+- **Web:** the page editor (`apps/web/src/app/shared/site-editor/`, which talks to its backend only through `SITE_EDITOR_API`) and the pages, navigation, globals, media and SEO-defaults screens.
+
+**What is rewired:**
+- ECMS's tenant context and transactions become this BFF's Drizzle `db.transaction()`.
+- `@Can('cms:*')` becomes the admin guard.
+- The platform-vs-centre host logic, `/signin`, plans and `platform_settings` are removed.
+- The `pricing` block becomes a **`courses` block** (which chosen courses, in which order) fed from D4.
+- The course page (`/courses/<slug>`) is a page type with JSON-LD `Course` + `Offer`.
+
+**What is left behind** (back later only if asked):
+- blog, help centre, categories, redirects;
+- the lead form, analytics/RUM intake, scheduled publishing;
+- ECMS's mock screens and marketing copy.
+
+**Page kinds kept:** home, about, contact, landing, standard, course, 404 and 500. The first content is written in Arabic and English for the owner to review, then edited in the admin site.
+
+**Limits:** 40 sections and 256 KB per page; images PNG/JPEG/WebP, 2 MB each.
+
+**Preview:** the editor's preview iframe loads `/__preview/<token>` from the **admin host** (same origin). Preview tokens and the purge share one HMAC secret (`EXAM_SECRET_KEY`).
 
 ## 5. Deployment
 
@@ -501,7 +589,7 @@ sequenceDiagram
 
 | System | Change | Justification | Size |
 |---|---|---|---|
-| Odoo | New module `mf_lms_exam_web`: web fields on category, course and quiz node; `get_web_catalog` (public prices); allowlisted `return_url`; UTM and click-id fields on the account, filled from a new **optional** `attribution` field in `registration_complete` (the app does not send it, so the app is unaffected); "Exam Web" menus | No public price API exists (`CS:369-383`). `return_url` is ignored (`PAY:257`). Curation must sit next to prices (D4). Attribution must land on the Odoo record (FR-8). | M |
+| Odoo | New module `mf_lms_exam_web`: `get_web_catalog` (courses + public prices, read-only); allowlisted `return_url`; UTM and click-id fields on the account, filled from a new **optional** `attribution` field in `registration_complete` (the app does not send it, so the app is unaffected). Course choice and web texts are **not** in Odoo since 2026-12-03 (D4). | No public price API exists (`CS:369-383`). `return_url` is ignored (`PAY:257`). Attribution must land on the Odoo record (FR-8). | S–M |
 | Odoo | `web` device class | **Only if** V1 shows binding enabled; otherwise a web login evicts the phone (`MOB/.../mf_mobile_app_device.py:272-329`) | S |
 | Odoo | M0 security fixes S1–S8 in the existing modules, backward-compatible with the app's current calls | Pre-existing; reachable with the public app keys; a marketing launch raises exposure | M |
 | Moodle | **None** for the MVP. M0 hardening: bubblesheet `upload_scan` ownership check; `local_odoo` manager-grant and `sso.php` redirect fixes | Pre-existing issues (01 §C.3) | S |

@@ -45,6 +45,52 @@
           "options": { "proxyConfig": "proxy.conf.json", "port": 4310 }
         }
       }
+    },
+    "admin": {
+      "projectType": "application",
+      "schematics": { "@schematics/angular:component": { "style": "scss", "changeDetection": "OnPush" } },
+      "root": "projects/admin",
+      "sourceRoot": "projects/admin/src",
+      "prefix": "exam",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "outputPath": "dist-admin",
+            "browser": "projects/admin/src/main.ts",
+            "tsConfig": "projects/admin/tsconfig.app.json",
+            "baseHref": "/",
+            "inlineStyleLanguage": "scss",
+            "assets": [
+              { "glob": "favicon.ico", "input": "public" },
+              { "glob": "assets/**/*", "input": "public" },
+              { "glob": "**/*", "input": "projects/admin/public" }
+            ],
+            "styles": ["@taiga-ui/styles/taiga-ui-theme.less", "src/styles.scss"]
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                { "type": "initial", "maximumWarning": "1MB", "maximumError": "2MB" },
+                { "type": "anyComponentStyle", "maximumWarning": "8kB", "maximumError": "20kB" }
+              ],
+              "outputHashing": "all",
+              "optimization": { "scripts": true, "styles": { "minify": true, "inlineCritical": false }, "fonts": true }
+            },
+            "development": { "optimization": false, "extractLicenses": false, "sourceMap": true }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "configurations": {
+            "production": { "buildTarget": "admin:build:production" },
+            "development": { "buildTarget": "admin:build:development" }
+          },
+          "defaultConfiguration": "development",
+          "options": { "proxyConfig": "proxy.conf.json", "port": 4320 }
+        }
+      }
     }
   }
 }
