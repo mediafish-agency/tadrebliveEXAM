@@ -1,0 +1,73 @@
+{
+  "app": { "name": "tadreb.live" },
+  "common": { "back": "Back" },
+  "id": {
+    "by_phone": "Mobile number",
+    "by_account": "Account or email",
+    "phone": "Mobile number",
+    "account": "Account number or email"
+  },
+  "login": {
+    "title": "Log in",
+    "password": "Password",
+    "submit": "Log in",
+    "forgot": "Forgot your password?",
+    "pick_title": "Choose an account",
+    "pick_hint": "This number has more than one account. Choose the one to log in to."
+  },
+  "forgot": {
+    "title": "Reset your password",
+    "identify_hint": "Enter your mobile number, account number or email.",
+    "account_hint": "Choose the account to reset.",
+    "phone_hint": "Choose the number we send the code to.",
+    "sent_sms": "We sent a code by SMS to {{phone}}.",
+    "sent_whatsapp": "We sent a code on WhatsApp to {{phone}}.",
+    "code": "Verification code",
+    "resend": "No code? Send it again",
+    "wrong_code": "The code is wrong or has expired.",
+    "next_identify": "Continue",
+    "next_phone": "Send the code",
+    "next_code": "Confirm",
+    "next_password": "Save and log in",
+    "back_to_login": "Back to log in"
+  },
+  "password": {
+    "current": "Current password",
+    "new": "New password",
+    "confirm": "Confirm the new password",
+    "too_short": "Use at least 8 characters.",
+    "spaces": "A password cannot contain spaces.",
+    "same": "Choose a password different from the current one.",
+    "mismatch": "The two passwords do not match.",
+    "refused": "This password was not accepted. Try a stronger one (letters and digits).",
+    "wrong_current": "The current password is wrong."
+  },
+  "account": {
+    "hello": "Hello {{name}}",
+    "change_password": "Change password",
+    "save_password": "Save password",
+    "password_changed": "Your password was changed.",
+    "logout": "Log out",
+    "logout_hint": "Logs out this browser only; the app stays logged in."
+  },
+  "errors": {
+    "invalid_credentials": "These login details are not correct.",
+    "too_many_attempts": "Too many attempts. Try again in {{minutes}} minutes.",
+    "device_not_allowed": "This account cannot log in from this browser right now. Use the tadreb.live app, or contact support.",
+    "turnstile_required": "Complete the check, then try again.",
+    "turnstile_failed": "The check did not complete. Try again.",
+    "turnstile_unavailable": "The check could not load. Reload the page.",
+    "flow_expired": "This step timed out. Start again.",
+    "rejected": "The request was not accepted. Check what you entered.",
+    "not_found": "No account matches these details.",
+    "conflict": "This cannot be done right now.",
+    "upstream_unavailable": "The service is unavailable. Try again shortly.",
+    "upstream_in_doubt": "The answer did not arrive. Check before you try again.",
+    "upstream_error": "The service had an error. Try again shortly.",
+    "moodle_login_failed": "The learning platform did not open. Try again shortly.",
+    "login_required": "Log in first.",
+    "validation": "Check what you entered.",
+    "network": "No connection. Check your internet.",
+    "unknown": "Something went wrong. Try again."
+  }
+}

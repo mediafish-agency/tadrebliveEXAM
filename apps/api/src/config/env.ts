@@ -44,6 +44,8 @@ const EnvSchema = z.object({
   MOODLE_SERVICE: z.string().default('moodle_mobile_app'),
   /** Cloudflare Turnstile secret; unset = verification refused (no silent pass) */
   TURNSTILE_SECRET: optionalText,
+  /** its public site key: the browser renders the widget with it (GET /api/auth/turnstile) */
+  TURNSTILE_SITE_KEY: optionalText,
 }).superRefine((e, ctx) => {
   if (e.NODE_ENV !== 'production') return;
   for (const key of ['PUBLIC_ORIGIN', 'ODOO_URL', 'MOODLE_URL'] as const) {

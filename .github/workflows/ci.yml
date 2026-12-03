@@ -1,4 +1,4 @@
-# Required on main (M1). Typecheck stands in for lint until the web app brings ESLint (M2).
+# Required on main (M1). Typecheck and the web build's strict template check stand in for lint (no ESLint yet).
 name: ci
 on:
   pull_request:

@@ -11,10 +11,11 @@
     "node": ">=22.22.3 <23"
   },
   "scripts": {
-    "build": "npm run build -w @exam/api",
-    "typecheck": "tsc -p apps/api/tsconfig.json --noEmit",
+    "build": "npm run build -w @exam/api && npm run build -w @exam/web",
+    "typecheck": "tsc -p apps/api/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.app.json --noEmit",
     "test": "vitest run",
     "dev": "npm run dev -w @exam/api",
+    "web": "npm start -w @exam/web",
     "db:up": "docker compose up -d db",
     "db:generate": "npm run db:generate -w @exam/api",
     "migrate": "npm run migrate -w @exam/api",

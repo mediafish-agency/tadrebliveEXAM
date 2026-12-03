@@ -7,6 +7,7 @@
 import { Body, Controller, Get, HttpCode, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { env } from '../config/env.js';
 import { apiError } from '../core/http/errors.js';
 import { ZodPipe } from '../core/http/zod.pipe.js';
 import { CurrentSession, LoggedInGuard } from '../session/session.guard.js';
@@ -44,6 +45,12 @@ export class AuthController {
     const s = await this.sessions.load(req);
     if (!s?.moodleUserId) return { logged_in: false };
     return { logged_in: true, user: { id: s.moodleUserId, fullname: (s.data as FlowData).fullname ?? '' } };
+  }
+
+  /** The Turnstile site key (public): the login and OTP screens render the widget with it. */
+  @Get('turnstile')
+  turnstile() {
+    return { site_key: env().TURNSTILE_SITE_KEY ?? null };
   }
 
   @Post('login')

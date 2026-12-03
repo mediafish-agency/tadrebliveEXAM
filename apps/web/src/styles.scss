@@ -1,0 +1,42 @@
+/* Taiga UI's theme (.less) loads first (angular.json); this layers the tadreb.live identity on it.
+   Colours from ECMS Pro apps/web/src/styles/_taiga.scss + _tokens.scss (22554e87): charcoal + signal red, Rubik. */
+@use '@fontsource-variable/rubik';
+
+:root {
+  --exam-red: #dc0022;
+  --exam-ink: #2b2b2b;
+  --tui-typography-family-text: 'Rubik Variable', 'Rubik', system-ui, sans-serif;
+  --tui-typography-family-display: 'Rubik Variable', 'Rubik', system-ui, sans-serif;
+  --tui-radius-m: 0.625rem;
+  --tui-radius-l: 1rem;
+  --tui-background-base-alt: #f5f4f1;
+  --tui-background-accent-1: #444444;
+  --tui-background-accent-1-hover: #555555;
+  --tui-background-accent-1-pressed: #2e2e2e;
+  --tui-background-accent-2: var(--exam-red);
+  --tui-background-accent-2-hover: #c4001f;
+  --tui-background-accent-2-pressed: #a3001a;
+  --tui-text-primary: var(--exam-ink);
+  --tui-text-action: #c4001f;
+  --tui-text-action-hover: var(--exam-red);
+  --tui-border-focus: rgba(43, 43, 43, 0.72);
+}
+
+html, body { margin: 0; min-block-size: 100%; }
+body { background: var(--tui-background-base-alt); color: var(--tui-text-primary); font: 400 0.9375rem/1.6 var(--tui-typography-family-text); }
+*, *::before, *::after { box-sizing: border-box; }
+
+/* the auth screens: one centred card */
+.exam-page { min-block-size: 100dvh; display: grid; place-items: center; padding: 4rem 1rem 1.5rem; }
+.exam-card {
+  inline-size: min(100%, 26rem); padding: 1.75rem 1.5rem; border-radius: var(--tui-radius-l);
+  background: var(--tui-background-base); box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 6%);
+  display: grid; gap: 1rem;
+}
+.exam-card h1 { margin: 0; font: 600 1.375rem/1.35 var(--tui-typography-family-display); }
+.exam-card p { margin: 0; }
+.exam-muted { color: var(--tui-text-secondary); font-size: 0.875rem; }
+.exam-row { display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.exam-error { color: var(--tui-text-negative); font-size: 0.875rem; }
+.exam-ok { color: var(--tui-text-positive); font-size: 0.875rem; }
+[dir='ltr'].exam-ltr, .exam-ltr { direction: ltr; unicode-bidi: isolate; }
