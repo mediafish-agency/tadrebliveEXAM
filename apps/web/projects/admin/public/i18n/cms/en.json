@@ -388,7 +388,7 @@
     "headerHint": "The menu links at the top of every page; each link can have sub-links.",
     "menuLinks": "Menu links",
     "cta": "Header button",
-    "ctaHint": "One prominent button next to the menu, e.g. Start your free trial.",
+    "ctaHint": "One prominent button next to the menu, e.g. Subscribe now.",
     "footerHint": "The link columns at the bottom of every page, and the copyright line.",
     "column": "Untitled column",
     "columnTitle": "Column title",
@@ -396,7 +396,6 @@
     "addColumn": "Add column",
     "legalLine": "Copyright line",
     "legalLineHint": "e.g. © 2026 Tadreb Live. All rights reserved.",
-    "poweredBy": "Show “Powered by tadreb.live”",
     "contactHint": "Shown in the footer, on the contact page and in search results.",
     "socialHint": "https links to the platform's profiles; their icons appear in the footer."
   },
@@ -425,7 +424,7 @@
   },
   "announcement": {
     "title": "Announcement bar",
-    "subtitle": "One line above every page of the site, for an offer or short news.",
+    "subtitle": "One line above the site's home page, for an offer or short news.",
     "enabled": "Show the announcement bar",
     "live": "Showing on the site now (once published)",
     "scheduled": "Shows from {{at}}",
