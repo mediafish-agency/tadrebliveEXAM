@@ -1,0 +1,140 @@
+// Copied from ECMS Pro apps/web/src/styles/_tokens.scss (commit 22554e87), unchanged.
+// App design tokens. Components use ONLY --ecms-* (and --tui-* typography); never --mat-sys-* or hex colors.
+// See docs/DESIGN.md §2 for the scale. Everything below re-resolves on [tuiTheme] (light/dark islands).
+@mixin apply() {
+  :root {
+    // 4/8 spacing rhythm (12 is the one 4-step between 8 and 16)
+    --ecms-space-1: 4px;
+    --ecms-space-2: 8px;
+    --ecms-space-3: 12px;
+    --ecms-space-4: 16px;
+    --ecms-space-5: 24px;
+    --ecms-space-6: 32px;
+    --ecms-space-7: 48px;
+
+    // radii: controls are small, containers are round
+    --ecms-radius-xs: 6px; // chips inside controls, tags
+    --ecms-radius-s: 8px; // small controls, menu items
+    --ecms-radius-m: 10px; // inputs, buttons, icon tiles, notices
+    --ecms-radius-l: 16px; // cards, panels, dialogs
+    --ecms-radius-xl: 20px; // hero panels, bottom sheets
+    --ecms-radius-pill: 999px;
+
+    --ecms-topbar-h: 60px;
+    --ecms-sidebar-w: 260px;
+    --ecms-rail-w: 72px;
+    --ecms-page-max: 1320px;
+    --ecms-form-max: 1100px;
+
+    // brand
+    --ecms-charcoal: #444444;
+    --ecms-ink-strong: #2b2b2b;
+    --ecms-red: #dc0022;
+    --ecms-red-hover: #c4001f;
+    --ecms-red-pressed: #a3001a;
+
+    // typography (Rubik Variable for Arabic and Latin; Arabic needs the taller lines)
+    --ecms-font: 'Rubik Variable', 'Rubik', system-ui, sans-serif;
+    --ecms-font-display: 600 28px / 1.3 var(--ecms-font); // dashboard greeting, hero titles
+    --ecms-font-title: 600 22px / 1.35 var(--ecms-font); // page title (h1)
+    --ecms-font-heading: 600 16px / 1.5 var(--ecms-font); // card / section title (h2)
+    --ecms-font-subheading: 600 14px / 1.5 var(--ecms-font); // group titles inside a card (h3)
+    --ecms-font-body: 400 14px / 1.6 var(--ecms-font);
+    --ecms-font-label: 500 13px / 1.5 var(--ecms-font); // field labels, table headers, KPI labels
+    --ecms-font-caption: 400 12px / 1.5 var(--ecms-font); // hints, meta lines
+    --ecms-font-overline: 500 12px / 1.4 var(--ecms-font); // sidebar section labels
+    --ecms-font-kpi: 600 28px / 1.2 var(--ecms-font); // big numbers (tabular)
+
+    // motion
+    --ecms-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+    --ecms-dur: 200ms;
+
+    // App shell: charcoal sidebar (always a dark surface, also in light mode) + white top bar.
+    --ecms-sidebar-bg: #2b2b2b;
+    --ecms-sidebar-line: rgba(255, 255, 255, 0.08);
+  }
+
+  // Declared on <body> (TUI_DARK_MODE target) and not on [tuiTheme]: the sidebar is itself a tuiTheme="dark" island.
+  body[tuiTheme='dark'] {
+    --ecms-sidebar-bg: #111111;
+  }
+
+  // Taiga Navigation paints the side menu with --tui-theme-color, and its rail sub-menus (tui-dropdown
+  // [data-appearance='dropdown-navigation'], portalled under <tui-root>) with that colour mixed 80/20 with white.
+  // Declared once on <body> (light: #2b2b2b → menus #555; dark: #111 → #414141; white text ≥ 7:1 on both) and
+  // inherited: never re-declared on [tuiTheme], so the aside and its portalled menus resolve the same colour.
+  body {
+    --tui-theme-color: var(--ecms-sidebar-bg);
+  }
+
+  // Semantic tokens are declared on every theme root so they re-resolve when <body tuiTheme="dark"> flips Taiga's vars.
+  :root,
+  [tuiTheme] {
+    // layered surfaces: base (page) → raised (cards) → overlay (menus, dialogs)
+    --ecms-canvas: var(--tui-background-base-alt);
+    --ecms-surface: var(--tui-background-base);
+    --ecms-overlay: var(--tui-background-elevation-3);
+    --ecms-surface-2: var(--tui-background-neutral-1); // subtle fill: table header, hover, icon tiles
+    --ecms-surface-3: var(--tui-background-neutral-1-hover);
+    --ecms-text: var(--tui-text-primary);
+    --ecms-text-2: var(--tui-text-secondary);
+    // hints are 11–12px: Taiga's tertiary (50% ink) is only 3:1 on white/canvas; 66% ink keeps ≥ 4.5:1 (WCAG AA)
+    --ecms-text-3: rgba(43, 43, 43, 0.66);
+    // containers get a hairline; controls keep Taiga's stronger --tui-border-normal
+    --ecms-border: rgba(68, 68, 68, 0.11);
+    --ecms-border-strong: var(--tui-border-hover);
+    --ecms-outline: var(--ecms-border); // legacy alias (codemod output); prefer --ecms-border
+    --ecms-ink: var(--tui-background-accent-1); // charcoal (white-ish in dark)
+    --ecms-on-ink: var(--tui-text-primary-on-accent-1);
+    --ecms-ink-soft: rgba(68, 68, 68, 0.08);
+    --ecms-signal: var(--tui-background-accent-2); // red
+    --ecms-on-signal: var(--tui-text-primary-on-accent-2);
+    --ecms-signal-soft: rgba(220, 0, 34, 0.08);
+    --ecms-signal-ink: #a3001a;
+    --ecms-link: var(--tui-text-action);
+    // keyboard focus: one visible charcoal ring everywhere (never the red of "invalid")
+    --ecms-focus: rgba(43, 43, 43, 0.82);
+
+    // elevation: raised (resting card) · hover · overlay. A hairline ring + soft layered shadow (the ring is the card's
+    // edge on the warm canvas, so raised surfaces need no separate border).
+    --ecms-ring: 0 0 0 1px rgb(24 24 24 / 7%);
+    --ecms-elevation-1: var(--ecms-ring), 0 1px 2px rgb(24 24 24 / 4%), 0 2px 8px -4px rgb(24 24 24 / 6%);
+    --ecms-elevation-2: var(--ecms-ring), 0 10px 28px -10px rgb(24 24 24 / 18%), 0 2px 6px -2px rgb(24 24 24 / 6%);
+    --ecms-elevation-3: var(--ecms-ring), 0 18px 44px -12px rgb(24 24 24 / 24%), 0 4px 12px -4px rgb(24 24 24 / 8%);
+
+    // status: foreground + soft background (always pair with an icon)
+    --ecms-ok: #18794e;
+    --ecms-ok-bg: #e7f4ec;
+    --ecms-warn: #9a5b00;
+    --ecms-warn-bg: #fff3df;
+    --ecms-bad: #c4001f;
+    --ecms-bad-bg: #fde9ec;
+    --ecms-info: #2b5c8a;
+    --ecms-info-bg: #e8f0f8;
+    --ecms-muted: #5f5f5f;
+    --ecms-muted-bg: rgba(68, 68, 68, 0.08);
+  }
+
+  [tuiTheme='dark'] {
+    --ecms-text-3: var(--tui-text-tertiary); // 6.8:1 on the dark surfaces
+    --ecms-border: rgba(255, 255, 255, 0.08);
+    --ecms-ink-soft: rgba(255, 255, 255, 0.08);
+    --ecms-signal-soft: rgba(220, 0, 34, 0.18);
+    --ecms-signal-ink: #ff8090;
+    --ecms-focus: rgba(255, 255, 255, 0.82);
+    --ecms-ring: 0 0 0 1px rgb(255 255 255 / 7%);
+    --ecms-elevation-1: var(--ecms-ring), 0 1px 2px rgb(0 0 0 / 40%);
+    --ecms-elevation-2: var(--ecms-ring), 0 10px 28px -10px rgb(0 0 0 / 70%), 0 2px 6px -2px rgb(0 0 0 / 40%);
+    --ecms-elevation-3: var(--ecms-ring), 0 18px 44px -12px rgb(0 0 0 / 80%), 0 4px 12px -4px rgb(0 0 0 / 50%);
+    --ecms-ok: #6fd39c;
+    --ecms-ok-bg: #12301f;
+    --ecms-warn: #ffc670;
+    --ecms-warn-bg: #3a2906;
+    --ecms-bad: #ff8090;
+    --ecms-bad-bg: #431018;
+    --ecms-info: #9cc4ee;
+    --ecms-info-bg: #13283f;
+    --ecms-muted: #bdbdbd;
+    --ecms-muted-bg: rgba(255, 255, 255, 0.08);
+  }
+}

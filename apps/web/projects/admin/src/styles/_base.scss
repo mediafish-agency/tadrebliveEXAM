@@ -1,0 +1,98 @@
+// Copied from ECMS Pro apps/web/src/styles/_base.scss (commit 22554e87), unchanged.
+// OWNER: F1. Document base, focus rings, scrollbars and small utilities. Logical properties only.
+@mixin apply() {
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font: var(--ecms-font-body);
+    background: var(--ecms-canvas);
+    color: var(--ecms-text);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  html[lang='en'] body { line-height: 1.5; }
+
+  a { color: var(--ecms-link); }
+
+  // Touch targets on phones (≥ 44px) for inline text links: breadcrumbs, «كل الحصص» / «كل الطلاب» (.more), receipt
+  // numbers in tables, domain links and Taiga text links. Same recipe as the compact icon buttons in _taiga.scss: an
+  // invisible ::after hitbox centred on the link (at least 44 × 44px), so the text, its line box and the layout stay
+  // exactly as they are. Taiga links that draw an end icon or a chevron in their ::after keep it.
+  @media (max-width: 599.98px) {
+    :is(.crumbs a, a.more, a.receipt, a.host, a.url, .link-row a, [tuiLink]:not([data-icon-end], [tuiChevron])) {
+      position: relative;
+
+      // each side moves out by half of what the link lacks (top/bottom resolve against its height, the sides against
+      // its width), so the box stays centred in RTL and LTR alike
+      &::after {
+        content: '';
+        position: absolute;
+        inset: min(0px, (100% - 44px) / 2);
+        margin: 0; // Taiga spaces a link's ::after icon with a margin
+        // Taiga's [tuiIcons]::after (TuiLink) is display: var(--t-icon-end) (none without an end icon) and paints
+        // currentColor through a mask: force an invisible, displayed box.
+        display: block;
+        background: none;
+        mask: none;
+      }
+    }
+  }
+
+  h1, h2, h3, h4 { margin: 0; font-weight: 600; line-height: 1.35; }
+  html[lang='en'] :is(h1, h2, h3, h4) { letter-spacing: -0.01em; } // Arabic is never tracked
+  p { margin: 0; }
+
+  // Keyboard focus ring in charcoal ("focused" must never look like the red "invalid"/signal state).
+  // Taiga text fields draw their own ring; Taiga buttons/chips/cells get this same ring in _taiga.scss.
+  :focus-visible:not([tuiAppearance], input, textarea, select) {
+    outline: 2px solid var(--ecms-focus);
+    outline-offset: 2px;
+    border-radius: var(--ecms-radius-xs);
+  }
+
+  * { scrollbar-width: thin; scrollbar-color: var(--ecms-border-strong) transparent; }
+  ::-webkit-scrollbar { inline-size: 10px; block-size: 10px; }
+  ::-webkit-scrollbar-thumb {
+    background: var(--ecms-border-strong);
+    border-radius: 10px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  ::selection { background: var(--ecms-signal-soft); color: var(--ecms-signal-ink); }
+
+  // Bidi helpers
+  [dir='rtl'] .rtl-flip { transform: scaleX(-1); }
+  .ltr { direction: ltr; unicode-bidi: isolate; }
+  input.ltr, textarea.ltr { text-align: start; }
+  [dir='rtl'] input.ltr, [dir='rtl'] textarea.ltr { text-align: end; }
+
+  // Utilities
+  .num { font-variant-numeric: tabular-nums; }
+  .spacer { flex: 1 1 auto; }
+  .muted { color: var(--ecms-text-2); }
+  .small { font: var(--ecms-font-caption); }
+  .strong { font-weight: 700; }
+  // Single-line ellipsis. `overflow: clip visible` (x clipped, y visible) instead of `hidden`: Arabic descenders (the
+  // dots under ي ب ج) reach ~0.42em below the baseline, below the line box of tight line-heights, and `hidden` cuts
+  // them off («علي» → «على»). `clip` is not a scroll container, so flex items need the explicit min-inline-size: 0.
+  .truncate { overflow: clip visible; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
+  // A truncating data value (a name that may be Arabic in the English UI, or Latin in the Arabic one): use it on a
+  // <bdi> (dir="auto"). The box shrinks to its text, so it lines up with the page's start edge, and when it is too
+  // long it cuts at the text's own logical end («أحمد محمد…» rather than «…مد محمد علي»).
+  .trunc {
+    display: inline-block; vertical-align: top; inline-size: fit-content; max-inline-size: 100%; min-inline-size: 0;
+    overflow: clip visible; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .row { display: flex; align-items: center; gap: var(--ecms-space-2); }
+  .row-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ecms-space-2); }
+  .stack { display: flex; flex-direction: column; gap: var(--ecms-space-3); }
+  .sr-only {
+    position: absolute; inline-size: 1px; block-size: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
+  .full-width { inline-size: 100%; }
+  .mono { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 13px; }
+}

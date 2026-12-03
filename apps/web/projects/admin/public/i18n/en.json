@@ -1,6 +1,6 @@
 {
-  "app": { "name": "Tadreb Live admin", "courses": "Courses", "logout": "Log out" },
-  "common": { "cancel": "Cancel", "edit": "Edit", "loading": "Loading…", "remove": "Remove", "retry": "Try again", "save": "Save" },
+  "app": { "name": "Tadreb Live admin", "courses": "Courses", "content": "Content", "logout": "Log out" },
+  "common": { "cancel": "Cancel", "close": "Close", "confirm": "Confirm", "copied": "Copied ✓", "copy": "Copy", "delete": "Delete", "edit": "Edit", "loading": "Loading…", "remove": "Remove", "retry": "Try again", "save": "Save" },
   "login": {
     "title": "Admin login",
     "email": "Email",
@@ -38,7 +38,24 @@
     "down": "Move down",
     "remove_confirm": "Remove “{{title}}” from the website?"
   },
+  "shell": { "typeToConfirm": "To confirm, type:" },
   "errors": {
+    "generic": "Something went wrong, please try again",
+    "cms_stale_draft": "Someone else changed this content. Reload it.",
+    "cms_if_match_required": "Could not save. Reload and try again.",
+    "cms_invalid_section": "Some section data is invalid",
+    "cms_unknown_block": "Unknown block type",
+    "cms_doc_too_large": "The page is too large",
+    "cms_slug_taken": "This address is already in use",
+    "cms_slug_invalid": "Invalid or reserved address",
+    "cms_publish_invalid": "Fix the listed issues before publishing",
+    "cms_not_found": "Not found",
+    "cms_media_invalid": "Invalid image. Use PNG, JPEG or WebP.",
+    "cms_media_too_large": "The image is larger than 2 MB",
+    "cms_media_in_use": "This image is in use and cannot be deleted",
+    "cms_preview_invalid": "The preview link is invalid or has expired",
+    "cms_key_missing": "Preview is not configured on this server",
+    "cms_poster_unavailable": "Could not fetch the video thumbnail. Upload a poster instead.",
     "invalid_credentials": "The email, password or code is wrong.",
     "too_many_attempts": "Too many attempts. Try again in {{minutes}} minutes.",
     "validation": "Check what you typed.",

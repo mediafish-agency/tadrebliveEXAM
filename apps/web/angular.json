@@ -74,6 +74,7 @@
             "styles": [
               "@taiga-ui/styles/taiga-ui-theme.less",
               "src/styles.scss",
+              "projects/admin/src/admin.scss",
               { "input": "src/site/site.scss", "bundleName": "site", "inject": false }
             ],
             "scripts": [{ "input": "src/site/site.js", "bundleName": "site", "inject": false }]

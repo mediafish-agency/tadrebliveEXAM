@@ -1,0 +1,15 @@
+/* The admin site's own layer over src/styles.scss: ECMS Pro's design tokens (--ecms-*, on Taiga's variables) and the
+   shared classes (.page, .card, .notice, .dialog-form…) the copied site editor uses (styles/_*.scss). */
+@use 'styles/tokens';
+@use 'styles/base';
+@use 'styles/layout';
+@use 'styles/feedback';
+@use 'styles/signal';
+@use 'styles/motion';
+
+@include tokens.apply();
+@include base.apply();
+@include layout.apply();
+@include feedback.apply();
+@include signal.apply();
+@include motion.apply();

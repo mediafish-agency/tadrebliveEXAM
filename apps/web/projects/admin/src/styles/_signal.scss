@@ -1,0 +1,58 @@
+// Copied from ECMS Pro apps/web/src/styles/_signal.scss (commit 22554e87), unchanged.
+// "Signal" motifs from the tadreb.live chevron. Mirror automatically in RTL via --tui-inline (-1 in RTL).
+@mixin apply() {
+  // Canvas: calm warm paper (the base layer under raised cards).
+  .ecms-canvas {
+    background-color: var(--ecms-canvas);
+  }
+
+  // Page title signal:  ›  Students. The chevron is the app mark's own sharp polygon (brand/mark.svg).
+  .signal-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font: var(--ecms-font-title);
+    &::before {
+      content: '';
+      inline-size: 10px;
+      block-size: 14px;
+      background: var(--ecms-signal);
+      clip-path: polygon(0 0, 100% 41.4%, 100% 58.4%, 0 100%, 0 82.3%, 74.7% 49.5%, 0 16.9%);
+      transform: scaleX(var(--tui-inline, 1));
+      flex: none;
+    }
+  }
+  html[lang='en'] .signal-title { letter-spacing: -0.01em; }
+
+  // Active navigation item / focused row: red chevron notch on the inline-start edge.
+  .signal-notch {
+    position: relative;
+    &::before {
+      content: '';
+      position: absolute;
+      inset-inline-start: 0;
+      inset-block: 22%;
+      inline-size: 4px;
+      border-radius: 0 4px 4px 0;
+      background: var(--ecms-signal);
+      transform: scaleX(var(--tui-inline, 1));
+    }
+  }
+
+  // Retired: the red underline under section titles was decoration, and red is only a signal now (active state,
+  // the one CTA, alerts). Kept as a neutral no-bar class so older markup still lays out; don't use it in new code.
+  .signal-underline {
+    padding-block-end: 4px;
+  }
+
+  // Chevron glyph (decorative) — use <span class="chevron" aria-hidden="true"></span>
+  .chevron {
+    display: inline-block;
+    inline-size: 0.6em;
+    block-size: 0.6em;
+    border-block-start: 0.16em solid currentColor;
+    border-inline-end: 0.16em solid currentColor;
+    transform: rotate(calc(45deg * var(--tui-inline, 1)));
+    border-radius: 2px;
+  }
+}

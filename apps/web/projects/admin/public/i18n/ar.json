@@ -1,6 +1,6 @@
 {
-  "app": { "name": "إدارة تدريب لايف", "courses": "الكورسات", "logout": "تسجيل الخروج" },
-  "common": { "cancel": "إلغاء", "edit": "تعديل", "loading": "جارٍ التحميل…", "remove": "إزالة", "retry": "إعادة المحاولة", "save": "حفظ" },
+  "app": { "name": "إدارة تدريب لايف", "courses": "الكورسات", "content": "المحتوى", "logout": "تسجيل الخروج" },
+  "common": { "cancel": "إلغاء", "close": "إغلاق", "confirm": "تأكيد", "copied": "تم النسخ ✓", "copy": "نسخ", "delete": "حذف", "edit": "تعديل", "loading": "جارٍ التحميل…", "remove": "إزالة", "retry": "إعادة المحاولة", "save": "حفظ" },
   "login": {
     "title": "دخول الإدارة",
     "email": "البريد الإلكتروني",
@@ -38,7 +38,24 @@
     "down": "تحريك لأسفل",
     "remove_confirm": "إزالة «{{title}}» من الموقع؟"
   },
+  "shell": { "typeToConfirm": "للتأكيد اكتب:" },
   "errors": {
+    "generic": "حدث خطأ، حاول مرة أخرى",
+    "cms_stale_draft": "عدّل شخص آخر هذا المحتوى. أعد التحميل.",
+    "cms_if_match_required": "تعذّر الحفظ. أعد تحميل الصفحة ثم حاول مرة أخرى.",
+    "cms_invalid_section": "بعض بيانات الأقسام غير صحيحة",
+    "cms_unknown_block": "نوع القسم غير معروف",
+    "cms_doc_too_large": "حجم الصفحة أكبر من المسموح به",
+    "cms_slug_taken": "هذا الرابط مستخدم في صفحة أخرى",
+    "cms_slug_invalid": "الرابط غير صحيح أو محجوز",
+    "cms_publish_invalid": "راجع الملاحظات قبل النشر",
+    "cms_not_found": "العنصر غير موجود",
+    "cms_media_invalid": "الصورة غير صالحة. استخدم PNG أو JPEG أو WebP.",
+    "cms_media_too_large": "حجم الصورة أكبر من 2 ميجابايت",
+    "cms_media_in_use": "لا يمكن حذف هذه الصورة لأنها مستخدمة في المحتوى",
+    "cms_preview_invalid": "رابط المعاينة غير صحيح أو انتهت صلاحيته",
+    "cms_key_missing": "المعاينة غير مهيأة على الخادم",
+    "cms_poster_unavailable": "تعذّر جلب صورة الفيديو من يوتيوب. ارفع صورة غلاف بدلًا من ذلك.",
     "invalid_credentials": "البريد أو كلمة المرور أو الرمز غير صحيح.",
     "too_many_attempts": "محاولات كثيرة. حاول بعد {{minutes}} دقيقة.",
     "validation": "راجع البيانات المكتوبة.",
