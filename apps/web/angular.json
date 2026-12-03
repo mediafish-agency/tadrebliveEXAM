@@ -20,7 +20,12 @@
             "baseHref": "/learn/",
             "inlineStyleLanguage": "scss",
             "assets": [{ "glob": "**/*", "input": "public" }],
-            "styles": ["@taiga-ui/styles/taiga-ui-theme.less", "src/styles.scss"]
+            "styles": [
+              "@taiga-ui/styles/taiga-ui-theme.less",
+              "src/styles.scss",
+              { "input": "src/site/site.scss", "bundleName": "site", "inject": false }
+            ],
+            "scripts": [{ "input": "src/site/site.js", "bundleName": "site", "inject": false }]
           },
           "configurations": {
             "production": {

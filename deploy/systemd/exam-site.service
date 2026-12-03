@@ -1,0 +1,62 @@
+# /etc/systemd/system/exam-site.service — the public pages (03 D10). From ECMS Pro deploy/systemd/ecms-site.service,
+# changed: exam's paths and env. Restarted and health-checked by scripts/deploy.sh after exam-api, once installed.
+# It reads only PUBLISHED content (a read-only pool of 2), serves on loopback (Caddy is its only client) and writes
+# nothing.
+[Unit]
+Description=exam.tadreb.live public site (exam-site)
+After=network-online.target
+Wants=network-online.target
+# a live release without the site server (a rollback): skipped at boot, not a restart loop every 3 s
+ConditionPathExists=/srv/exam/current/apps/api/dist/site/main.js
+
+[Service]
+# A user of its own, created at start: not `exam`, so it cannot read the backups, the uploaded files' directory or
+# /etc/exam/*, nor see or signal exam-api.
+DynamicUser=yes
+WorkingDirectory=/srv/exam/current/apps/api
+# read by systemd before it drops privileges. The site needs DATABASE_URL (or SITE_DATABASE_URL), EXAM_SECRET_KEY (its
+# purge key) and SITE_PORT / PUBLIC_ORIGIN; the Odoo keys, the Turnstile secret and the old keys are removed.
+EnvironmentFile=/etc/exam/api.env
+UnsetEnvironment=ODOO_PUBLIC_KEY ODOO_SECRET_KEY ODOO_APP_CONFIG TURNSTILE_SECRET EXAM_SECRET_KEYS_OLD
+# The DB server's CA, copied for this unit's user whatever the file's mode, and DB_SSL_CA pointed at the copy. An
+# EnvironmentFile value cannot be overridden by Environment=, so `env` sets the overrides: NODE_ENV=production whatever
+# the env file says (outside production the site takes its origin from the Host header and serves files itself), the
+# CA copy and BIND=127.0.0.1. When api.env sets no DB_SSL_CA, drop LoadCredential and the DB_SSL_CA override.
+LoadCredential=db-ca.pem:/etc/exam/db-ca.pem
+ExecStart=/usr/bin/env NODE_ENV=production DB_SSL_CA=${CREDENTIALS_DIRECTORY}/db-ca.pem BIND=127.0.0.1 /usr/bin/node --max-old-space-size=256 --enable-source-maps dist/site/main.js
+Restart=always
+RestartSec=3
+TimeoutStopSec=10s
+# the HTML LRU (SITE_CACHE_MB, 64) and the snapshot stay well under this; the rest is Node itself
+MemoryHigh=400M
+MemoryMax=512M
+LimitNOFILE=65536
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# the release (code, and the web build it hashes site.css and site.js from): read only
+ReadOnlyPaths=/srv/exam
+# what this process never needs (its own user cannot read them anyway: belt and braces)
+InaccessiblePaths=-/var/lib/exam -/var/backups/exam
+
+[Install]
+WantedBy=multi-user.target

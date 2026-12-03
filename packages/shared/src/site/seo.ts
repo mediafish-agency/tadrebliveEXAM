@@ -1,4 +1,4 @@
-// Copied from ECMS Pro packages/shared/src/site/seo.ts (commit 22554e87), unchanged.
+// Copied from ECMS Pro packages/shared/src/site/seo.ts (commit 22554e87), changed: exam's robots rules (ROBOTS_DISALLOW).
 /**
  * SEO of the public sites (docs/SAAS-DESIGN.md §1.5): the per-page SEO fields (zod, stored in a page doc / post), the
  * editor's limits, hreflang codes, the allowlisted verification meta tags and the robots rules per host kind.
@@ -36,11 +36,8 @@ export const VERIFICATION_META_NAMES = ['google-site-verification', 'facebook-do
 export type VerificationMetaName = (typeof VERIFICATION_META_NAMES)[number];
 export const VERIFICATION_VALUE_RE = /^[A-Za-z0-9_-]{1,100}$/;
 
-/** `Disallow:` lines of robots.txt (an unpublished center gets `Disallow: /`). */
-export const ROBOTS_DISALLOW = {
-  platform: ['/admin', '/signup', '/api', '/__preview'],
-  center: ['/admin', '/login', '/subscription', '/m/', '/pos', '/kiosk', '/print', '/r/', '/s/', '/portal', '/api', '/__preview'],
-} as const;
+/** `Disallow:` lines of robots.txt. */
+export const ROBOTS_DISALLOW = ['/learn/', '/api/', '/__preview/'] as const;
 
 /** Open Graph image size (a JPEG variant made in the browser). */
 export const OG_IMAGE = { width: 1200, height: 630, mime: 'image/jpeg' } as const;

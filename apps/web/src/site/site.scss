@@ -1,0 +1,12 @@
+// Copied from ECMS Pro apps/web/src/site/site.scss (commit 22554e87), changed: no mock screens.
+/*
+ * The public site's stylesheet ("Signal Pro", ECMS Pro docs/DESIGN.md §9; 03 D10).
+ * Built by the Angular CLI as a global, NOT injected entry (angular.json: bundleName "site", inject: false); the site
+ * server links it as /site.css?v=<sha8> (hashed at boot). Rubik is self-hosted: the same @fontsource-variable/rubik files the
+ * SPA uses, resolving as ./media/rubik-*.woff2 next to the SPA's (the site server preloads the page language's subset).
+ * No Taiga here: site tokens are `--sp-*`, so nothing collides with the app's `--tui-*`.
+ * Light only (v1, by decision): every colour is explicit, the page reads the same whatever the OS theme.
+ */
+@use '@fontsource-variable/rubik';
+@use 'signal-pro';
+@use 'pages';

@@ -10,12 +10,12 @@
 export const SPA_ROOT_PATHS = ['/learn', '/learn/*'] as const;
 
 /**
- * Paths no CMS page may take on exam.tadreb.live: other processes' (BFF, uploaded files, preview, the site server's
- * internal routes) and the site server's own (course pages, English prefix, robots, sitemap). Every other path is the
- * site server's: a page, or its 404 page.
+ * Paths no CMS page may take on exam.tadreb.live: other processes' (BFF, uploaded files, the web build's fonts, preview,
+ * the site server's internal routes) and the site server's own (course pages, English prefix, robots, sitemap). Every
+ * other path is the site server's: a page, or its 404 page.
  */
 export const RESERVED_SITE_PATHS = [
-  '/api', '/api/*', '/files/*', '/courses/*', '/en', '/en/*', '/__site/*', '/__preview/*', '/robots.txt', '/sitemap.xml', '/.well-known/*',
+  '/api', '/api/*', '/files/*', '/media/*', '/courses/*', '/en', '/en/*', '/__site/*', '/__preview/*', '/robots.txt', '/sitemap.xml', '/.well-known/*',
 ] as const;
 
 /** Renderer-internal endpoints: Caddy answers 404 on every host; ecms-site accepts them only from loopback with the site key. */

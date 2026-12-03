@@ -1,4 +1,4 @@
-// Copied from ECMS Pro packages/shared/src/site/dto.ts (commit 22554e87), changed: SaasUtm defined here (ECMS commerce.ts is not copied).
+// Copied from ECMS Pro packages/shared/src/site/dto.ts (commit 22554e87), changed: SaasUtm defined here (ECMS commerce.ts is not copied), exam's page types.
 /**
  * Contracts between ecms-site (apps/api/src/site), site.js (apps/web/src/site) and the API's public intake endpoints
  * (docs/SAAS-DESIGN.md §1.2, §1.4, §1.6): headers, the page config block, the consent cookie, the first-party
@@ -37,13 +37,10 @@ export const SITE_CONFIG_SCRIPT_ID = 'ecms-site';
  * The closed list of page types the public site reports (§1.6 RUM): every rendered page names one in its config block
  * and site.js sends it with each Core Web Vitals beacon; `POST API.publicSite.rum` accepts only these
  * (`isSitePageType()`), so a forged beacon never creates a new `web_vitals_daily` key. CMS page kinds map onto it
- * (site-kit page-types.ts: `standard` → `page`, `system_404` → `not-found`, `system_500` → `error`); the site's own
- * views (blog, help, /signin) add theirs. A new type is added here only.
+ * (site-kit page-types.ts: `standard` → `page`, `system_404` → `not-found`, `system_500` → `error`). A new type is added
+ * here only.
  */
-export const SITE_PAGE_TYPES = [
-  'home', 'features', 'feature', 'pricing', 'contact', 'demo', 'about', 'legal', 'landing', 'page', 'not-found', 'error',
-  'blog', 'blog-tag', 'blog-post', 'help', 'help-category', 'help-article', 'help-search', 'signin', 'signin-find',
-] as const;
+export const SITE_PAGE_TYPES = ['home', 'about', 'contact', 'landing', 'page', 'not-found', 'error'] as const;
 export type SitePageType = (typeof SITE_PAGE_TYPES)[number];
 
 const PAGE_TYPE_SET: ReadonlySet<string> = new Set(SITE_PAGE_TYPES);

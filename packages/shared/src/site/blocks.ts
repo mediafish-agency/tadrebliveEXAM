@@ -1,4 +1,5 @@
-// Copied from ECMS Pro packages/shared/src/site/blocks.ts (commit 22554e87), unchanged.
+// Copied from ECMS Pro packages/shared/src/site/blocks.ts (commit 22554e87), changed: exam's catalog (03 D10) — no product
+// drawings (mock, visual), no lead-form, pricing, blog-latest, help-search or mock-screen block; exam defaults.
 /**
  * The PLATFORM block catalog (docs/SAAS-DESIGN.md §1.1, §5.2): one zod schema, field UI hints and defaults per block.
  * It drives three things — the renderer's validation (site-kit), the inspector forms the Angular editor generates
@@ -45,30 +46,13 @@ export type SiteMediaRef = z.infer<typeof siteMediaRefSchema>;
 /** A YouTube video id (the facade loads youtube-nocookie on click; the poster is self-hosted). */
 export const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
-/**
- * HTML/CSS mock screens of the product (no screenshots needed), drawn by site-kit + site.scss (docs/DESIGN.md §9.6).
- * `pos` in a `hero` of variant `split` is the composed stage (the reception screen + the printed receipt + the guardian's
- * phone + the check-in toast); `kpis` is the home dashboard; `kiosk` is the self check-in device with the printed
- * student card; `student-account` is a student's dues and payments page.
- */
-export const MOCK_SCREENS = ['attendance', 'pos', 'receipt', 'results', 'whatsapp', 'kpis', 'kiosk', 'student-account'] as const;
-export type MockScreen = (typeof MOCK_SCREENS)[number];
-export const MOCK_DEVICES = ['phone', 'laptop', 'none'] as const;
-/** The small pictures of the `feature-bento` tiles (§9.7), drawn by site-kit like the mock screens. */
-export const BENTO_VISUALS = ['attendance', 'receipt', 'months', 'marks', 'notifications', 'lms', 'roles', 'import', 'desktop', 'address'] as const;
-export type BentoVisual = (typeof BENTO_VISUALS)[number];
-/** The one small picture a `steps` item may hold: the code boxes, the center-address field, the printed student card. */
-export const STEP_VISUALS = ['otp', 'slug', 'card'] as const;
-export type StepVisual = (typeof STEP_VISUALS)[number];
-
 /* ------------------------------------------------------------------ inspector hints */
 
 /**
  * How the inspector edits a field. Bilingual kinds show Arabic and English side by side with «نسخ من العربية».
- * `mock` picks a site-kit drawing (a mock screen or a small visual) from `options`, or none (null).
  */
 export type BlockFieldKind =
-  | 'text' | 'textarea' | 'markdown' | 'link' | 'url' | 'media' | 'icon' | 'select' | 'toggle' | 'number' | 'list' | 'video' | 'mock' | 'tags';
+  | 'text' | 'textarea' | 'markdown' | 'link' | 'url' | 'media' | 'icon' | 'select' | 'toggle' | 'number' | 'list' | 'video' | 'tags';
 
 export interface BlockFieldOption {
   value: string;
@@ -124,8 +108,8 @@ export interface BlockDef<T = unknown> {
   fields: readonly BlockField[];
   schema: z.ZodType<T>;
   defaults: () => T;
-  /** filled from live data at render time (plans, posts…), not only from the section */
-  dataBound?: 'pricing' | 'faq' | 'posts' | 'help';
+  /** filled from live data at render time, not only from the section */
+  dataBound?: 'faq';
   /** a site-wide block (lives in a global, not in a page) */
   global?: boolean;
 }
@@ -152,17 +136,15 @@ const heroSchema = z.object({
   primary: siteLinkSchema.nullable(),
   secondary: siteLinkSchema.nullable(),
   media: siteMediaRefSchema.nullable(),
-  /** `pos` in the `split` variant = the composed stage (MOCK_SCREENS) */
-  mock: z.enum(MOCK_SCREENS).nullable(),
   /** the reassurance points under the buttons */
   badges: z.array(z.object({ icon: siteIconSchema, text: lText(40) })).max(4),
-  /** `split`: the flow line under the stage («مسح البطاقة ‹ تسجيل الحضور ‹ …»), grey chevrons between the steps */
+  /** `split`: the flow line under the picture, grey chevrons between the steps */
   flow: noTexts(40, 4),
 });
 const announcementSchema = z.object({ text: lText(160), link: siteLinkSchema.nullable() });
 const featureItem = z.object({
   icon: siteIconSchema, title: lText(80), text: lText(240), link: siteLinkSchema.nullable(),
-  /** the checks under the text (the /pricing «كل شيء مشمول» groups) */
+  /** the checks under the text */
   bullets: noTexts(80, 6),
 });
 const featureGridSchema = z.object({ title: lText(120), subtitle: lText(300), columns: z.union([z.literal(2), z.literal(3), z.literal(4)]), items: z.array(featureItem).max(12) });
@@ -170,13 +152,11 @@ const featureBentoSchema = z.object({
   title: lText(120),
   subtitle: lText(300),
   items: z.array(z.object({
-    icon: siteIconSchema, title: lText(80), text: lText(240), media: siteMediaRefSchema.nullable(), mock: z.enum(MOCK_SCREENS).nullable(),
+    icon: siteIconSchema, title: lText(80), text: lText(240), media: siteMediaRefSchema.nullable(),
     /** l = 7 columns, m = 5, s = 4 (§9.7) */
     size: z.enum(['s', 'm', 'l']),
     /** the whole tile is one link to `href` (§9.7) */
     link: noLink(),
-    /** the tile's picture; it wins over `mock` and `media` */
-    visual: z.enum(BENTO_VISUALS).nullable().default(null),
     /** an unreleased feature: the neutral «قريبًا» tag, never a primary position */
     soon: z.boolean().default(false),
   })).max(12),
@@ -185,7 +165,7 @@ const featureRowsSchema = z.object({
   title: lText(120),
   subtitle: lText(300).default(emptyL),
   items: z.array(z.object({
-    title: lText(100), text: lText(500), bullets: z.array(lText(120)).max(6), media: siteMediaRefSchema.nullable(), mock: z.enum(MOCK_SCREENS).nullable(), link: siteLinkSchema.nullable(),
+    title: lText(100), text: lText(500), bullets: z.array(lText(120)).max(6), media: siteMediaRefSchema.nullable(), link: siteLinkSchema.nullable(),
     /** `pairs`: the «قبل» side of the row (`title` + `text` are the «مع» side) */
     before: lText(160).default(emptyL),
   })).max(8),
@@ -194,7 +174,7 @@ const productTourSchema = z.object({
   title: lText(120),
   subtitle: lText(300),
   tabs: z.array(z.object({
-    label: lText(40), title: lText(100), text: lText(300), media: siteMediaRefSchema.nullable(), mock: z.enum(MOCK_SCREENS).nullable(),
+    label: lText(40), title: lText(100), text: lText(300), media: siteMediaRefSchema.nullable(),
     /** the tab's icon beside its label */
     icon: siteIconSchema.nullable().default(null),
     /** the panel's checks */
@@ -208,8 +188,6 @@ const stepsSchema = z.object({
   subtitle: lText(300),
   items: z.array(z.object({
     icon: siteIconSchema, title: lText(80), text: lText(240),
-    /** the step's one small picture */
-    visual: z.enum(STEP_VISUALS).nullable().default(null),
     /** a label above the title (the trial timeline: «اليوم 1»، «قبل نهايتها»…) */
     when: lText(40).default(emptyL),
   })).max(6),
@@ -231,7 +209,6 @@ const comparisonSchema = z.object({
     cells: z.array(z.object({ kind: z.enum(['yes', 'no', 'partial', 'text']), text: lText(60) })).max(4),
   })).max(20),
 });
-const mockScreenSchema = z.object({ screen: z.enum(MOCK_SCREENS), device: z.enum(MOCK_DEVICES), title: lText(120), caption: lText(240) });
 const logoStripSchema = z.object({
   title: lText(120),
   logos: z.array(z.object({ media: siteMediaRefSchema, name: z.string().max(80), href: z.string().max(500).refine((h) => isSafeHref(h), { message: 'link_unsafe' }).nullable() })).max(16),
@@ -252,24 +229,6 @@ const ctaBandSchema = z.object({
   /** an optional line under the buttons that links to the sales WhatsApp (a wa.me link) */
   whatsapp: noLink(),
 });
-const leadFormSchema = z.object({ form: z.enum(['demo', 'contact']), title: lText(120), text: lText(300), submitLabel: lText(40), successText: lText(240) });
-const pricingSchema = z.object({
-  title: lText(120),
-  subtitle: lText(300),
-  /** `cards`: «شهري / سنوي» toggle with «التوفير: {{n}}%» */
-  showToggle: z.boolean(),
-  defaultPeriod: z.enum(['month', 'year']),
-  /** empty = every public plan, in plan order */
-  planCodes: z.array(z.string().regex(/^[a-z][a-z0-9_]{1,30}$/)).max(6),
-  note: lText(300),
-  /** `teaser`: the list beside the plan card; empty = the plan's own features */
-  bullets: noTexts(80, 8),
-  /**
-   * `payments`: neutral chips (a Lucide icon + the method's name; `media` = the method's mark once the payment
-   * agreement provides it, §9.8), shown with `title`, `subtitle` and `note` and without the plans
-   */
-  paymentMethods: z.array(z.object({ icon: siteIconSchema, label: lText(60), media: siteMediaRefSchema.nullable() })).max(8).default(() => []),
-});
 const faqSchema = z.object({
   title: lText(120),
   /** answers are Markdown (richtext.ts) */
@@ -279,54 +238,36 @@ const faqSchema = z.object({
   /** a closing link under the questions («لم تجد إجابتك؟ تواصل معنا») */
   more: noLink(),
 });
-const blogLatestSchema = z.object({ title: lText(120), kind: z.enum(['blog', 'help']), count: z.union([z.literal(3), z.literal(6)]), tag: z.string().max(40).nullable() });
-const helpSearchSchema = z.object({ title: lText(120), placeholder: lText(80), showCategories: z.boolean() });
-
 /* ------------------------------------------------------------------ list item hints */
 
 const LINK = (key: string, ar: string, en: string, extra: Partial<BlockField> = {}) => f(key, 'link', ar, en, { bilingual: true, ...extra });
 const MEDIA = (key = 'media', ar = 'الصورة', en = 'Image', extra: Partial<BlockField> = {}) => f(key, 'media', ar, en, extra);
-const MOCK = f('mock', 'mock', 'شاشة توضيحية', 'Mock screen', {
-  options: opts(['attendance', 'كشف الحضور', 'Attendance sheet'], ['pos', 'شاشة الاستقبال', 'Reception screen'], ['receipt', 'الإيصال الحراري', 'Thermal receipt'],
-    ['results', 'بطاقة النتائج', 'Results card'], ['whatsapp', 'رسالة واتساب', 'WhatsApp message'], ['kpis', 'الصفحة الرئيسية ومؤشراتها', 'Home dashboard'],
-    ['kiosk', 'الحضور الذاتي وبطاقة الطالب', 'Self check-in and student card'], ['student-account', 'حساب الطالب', 'Student account']),
-});
 const ICON = f('icon', 'icon', 'الأيقونة', 'Icon');
 /** A list of bilingual lines (`L[]`): one bare text per element (`each` labels one line). */
 const LINES = (key: string, ar: string, en: string, each: [string, string], items: number, chars: number, extra: Partial<BlockField> = {}) =>
   f(key, 'list', ar, en, { max: items, scalar: true, item: [f('text', 'text', each[0], each[1], { required: true, max: chars })], ...extra });
 const BULLETS = (items: number, chars: number, extra: Partial<BlockField> = {}) => LINES('bullets', 'النقاط', 'Bullets', ['النقطة', 'Bullet'], items, chars, extra);
-const BENTO_VISUAL = f('visual', 'mock', 'الرسم التوضيحي', 'Visual', {
-  options: opts(['attendance', 'كشف الحضور', 'Attendance sheet'], ['receipt', 'الإيصال الحراري', 'Thermal receipt'], ['months', 'شهور الاشتراك', 'Subscription months'],
-    ['marks', 'الدرجات والنتائج', 'Marks and results'], ['notifications', 'الإشعارات', 'Notifications'], ['lms', 'المنصة التعليمية', 'Learning platform'],
-    ['roles', 'الأدوار والصلاحيات', 'Roles and permissions'], ['import', 'الاستيراد من إكسل', 'Excel import'], ['desktop', 'تطبيق سطح المكتب', 'Desktop app'],
-    ['address', 'رابط المركز', 'Center address']),
-});
-const STEP_VISUAL = f('visual', 'mock', 'الرسم التوضيحي', 'Visual', {
-  options: opts(['otp', 'خانات رمز التأكيد', 'Code boxes'], ['slug', 'حقل رابط المركز', 'Center address field'], ['card', 'بطاقة الطالب المطبوعة', 'Printed student card']),
-});
-
 /* ------------------------------------------------------------------ the catalog */
 
 export const SITE_BLOCKS = {
   hero: def({
     type: 'hero', group: 'hero', label: l('الواجهة الرئيسية', 'Hero'), icon: 'panel-top',
-    variants: opts(['split', 'مقسّمة', 'Split'], ['centered', 'في المنتصف', 'Centered'], ['mockup', 'مع شاشة توضيحية', 'With mockup']),
+    variants: opts(['split', 'مقسّمة', 'Split'], ['centered', 'في المنتصف', 'Centered']),
     schema: heroSchema,
     fields: [
       f('eyebrow', 'text', 'نص علوي قصير', 'Eyebrow', { max: 60 }), TITLE(), SUBTITLE(),
       LINK('primary', 'الزر الرئيسي', 'Primary button'), LINK('secondary', 'الزر الثانوي', 'Secondary button'),
-      MEDIA(), MOCK,
+      MEDIA(),
       f('badges', 'list', 'شارات', 'Badges', { max: 4, item: [ICON, f('text', 'text', 'النص', 'Text', { required: true, max: 40 })] }),
       LINES('flow', 'مراحل الشريط تحت الصورة', 'Flow line', ['المرحلة', 'Step'], 4, 40, {
-        variants: ['split'], hint: l('مثل: مسح البطاقة، تسجيل الحضور، التحصيل وطباعة الإيصال، رسالة ولي الأمر', 'e.g. Card scan, Check-in, Payment and receipt, The parent’s message'),
+        variants: ['split'], hint: l('مثل: اختر الكورس، اشترك، ادخل الامتحان', 'e.g. Choose a course, Subscribe, Take the exam'),
       }),
     ],
     defaults: () => ({
       eyebrow: emptyL(), title: emptyL(), subtitle: emptyL(),
-      primary: { label: l('ابدأ تجربتك المجانية', 'Start your free trial'), href: '/signup' },
-      secondary: { label: l('احجز عرضًا توضيحيًا', 'Book a demo'), href: '/demo' },
-      media: null, mock: 'attendance' as const, badges: [], flow: [],
+      primary: { label: l('ابدأ الآن', 'Get started'), href: '/learn/login' },
+      secondary: null,
+      media: null, badges: [], flow: [],
     }),
   }),
   announcement: def({
@@ -358,9 +299,9 @@ export const SITE_BLOCKS = {
       TITLE(), SUBTITLE(),
       f('items', 'list', 'البطاقات', 'Tiles', {
         max: 12,
-        item: [ICON, f('title', 'text', 'العنوان', 'Title', { required: true, max: 80 }), f('text', 'textarea', 'الوصف', 'Text', { max: 240 }), MEDIA(), MOCK,
+        item: [ICON, f('title', 'text', 'العنوان', 'Title', { required: true, max: 80 }), f('text', 'textarea', 'الوصف', 'Text', { max: 240 }), MEDIA(),
           f('size', 'select', 'الحجم', 'Size', { options: opts(['s', 'صغير', 'Small'], ['m', 'متوسط', 'Medium'], ['l', 'كبير', 'Large']) }),
-          LINK('link', 'الرابط', 'Link', { hint: l('البطاقة كلها رابط واحد', 'The whole tile is one link') }), BENTO_VISUAL,
+          LINK('link', 'الرابط', 'Link', { hint: l('البطاقة كلها رابط واحد', 'The whole tile is one link') }),
           f('soon', 'toggle', 'قريبًا', 'Coming soon', { hint: l('ميزة لم تُطلق بعد: تظهر بعلامة «قريبًا»', 'An unreleased feature: shown with a “Coming soon” tag') })],
       }),
     ],
@@ -376,7 +317,7 @@ export const SITE_BLOCKS = {
         max: 8,
         item: [f('title', 'text', 'العنوان', 'Title', { required: true, max: 100 }), f('text', 'textarea', 'الوصف', 'Text', { max: 500 }),
           BULLETS(6, 120, { variants: ['alternate', 'stacked'] }),
-          MEDIA('media', 'الصورة', 'Image', { variants: ['alternate', 'stacked'] }), { ...MOCK, variants: ['alternate', 'stacked'] },
+          MEDIA('media', 'الصورة', 'Image', { variants: ['alternate', 'stacked'] }),
           LINK('link', 'الرابط', 'Link', { variants: ['alternate', 'stacked'] }),
           f('before', 'textarea', 'قبل', 'Before', { required: true, max: 160, variants: ['pairs'], hint: l('الطريقة المعتادة اليوم؛ العنوان والوصف هما ما يتغيّر', 'The usual way today; the title and text are what changes') })],
       }),
@@ -392,7 +333,7 @@ export const SITE_BLOCKS = {
       f('tabs', 'list', 'التبويبات', 'Tabs', {
         max: 6,
         item: [f('label', 'text', 'اسم التبويب', 'Tab label', { required: true, max: 40 }), ICON, f('title', 'text', 'العنوان', 'Title', { max: 100 }), f('text', 'textarea', 'الوصف', 'Text', { max: 300 }),
-          BULLETS(3, 120), LINK('link', 'الرابط', 'Link'), MEDIA(), MOCK],
+          BULLETS(3, 120), LINK('link', 'الرابط', 'Link'), MEDIA()],
       }),
     ],
     defaults: () => ({ title: emptyL(), subtitle: emptyL(), tabs: [] }),
@@ -406,7 +347,7 @@ export const SITE_BLOCKS = {
       f('items', 'list', 'الخطوات', 'Steps', {
         max: 6,
         item: [ICON, f('when', 'text', 'التوقيت', 'When', { max: 40, hint: l('يظهر فوق العنوان، مثل: اليوم 1', 'Shown above the title, e.g. Day 1') }),
-          f('title', 'text', 'العنوان', 'Title', { required: true, max: 80 }), f('text', 'textarea', 'الوصف', 'Text', { max: 240 }), STEP_VISUAL],
+          f('title', 'text', 'العنوان', 'Title', { required: true, max: 80 }), f('text', 'textarea', 'الوصف', 'Text', { max: 240 })],
       }),
     ],
     defaults: () => ({ title: l('كيف تبدأ', 'How to start'), subtitle: emptyL(), items: [] }),
@@ -451,13 +392,6 @@ export const SITE_BLOCKS = {
     ],
     defaults: () => ({ title: emptyL(), subtitle: emptyL(), columns: [{ label: emptyL(), highlight: true }, { label: emptyL(), highlight: false }], rows: [] }),
   }),
-  'mock-screen': def({
-    type: 'mock-screen', group: 'content', label: l('شاشة توضيحية', 'Mock screen'), icon: 'monitor-smartphone',
-    variants: opts(['default', 'افتراضي', 'Default']),
-    schema: mockScreenSchema,
-    fields: [{ ...MOCK, key: 'screen', required: true }, f('device', 'select', 'الجهاز', 'Device', { options: opts(['phone', 'هاتف', 'Phone'], ['laptop', 'حاسوب', 'Laptop'], ['none', 'بدون إطار', 'No frame']) }), TITLE(), f('caption', 'textarea', 'التعليق', 'Caption', { max: 240 })],
-    defaults: () => ({ screen: 'attendance' as const, device: 'phone' as const, title: emptyL(), caption: emptyL() }),
-  }),
   'logo-strip': def({
     type: 'logo-strip', group: 'social', label: l('شعارات العملاء', 'Logo strip'), icon: 'gallery-horizontal',
     variants: opts(['default', 'افتراضي', 'Default']),
@@ -486,8 +420,8 @@ export const SITE_BLOCKS = {
     type: 'testimonials', group: 'social', label: l('آراء العملاء', 'Testimonials'), icon: 'quote',
     variants: opts(['cards', 'بطاقات', 'Cards'], ['carousel', 'عرض متتابع', 'Carousel']),
     schema: testimonialsSchema,
-    fields: [TITLE(), f('items', 'list', 'الآراء', 'Testimonials', { max: 12, item: [f('quote', 'textarea', 'الرأي', 'Quote', { required: true, max: 500 }), f('name', 'text', 'الاسم', 'Name', { required: true, max: 80 }), f('role', 'text', 'الصفة', 'Role', { max: 120 }), f('center', 'text', 'المركز', 'Center', { max: 120 }), MEDIA('photo', 'الصورة', 'Photo')] })],
-    defaults: () => ({ title: l('ماذا يقول عملاؤنا', 'What our customers say'), items: [] }),
+    fields: [TITLE(), f('items', 'list', 'الآراء', 'Testimonials', { max: 12, item: [f('quote', 'textarea', 'الرأي', 'Quote', { required: true, max: 500 }), f('name', 'text', 'الاسم', 'Name', { required: true, max: 80 }), f('role', 'text', 'الصفة', 'Role', { max: 120 }), f('center', 'text', 'المدرسة أو الجهة', 'School or organization', { max: 120 }), MEDIA('photo', 'الصورة', 'Photo')] })],
+    defaults: () => ({ title: l('ماذا يقول طلابنا', 'What our students say'), items: [] }),
   }),
   'cta-band': def({
     type: 'cta-band', group: 'conversion', label: l('شريط دعوة لاتخاذ إجراء', 'Call-to-action band'), icon: 'mouse-pointer-click',
@@ -496,43 +430,9 @@ export const SITE_BLOCKS = {
     fields: [
       f('title', 'text', 'العنوان', 'Title', { required: true, max: 120 }), f('text', 'textarea', 'النص', 'Text', { max: 300 }), LINK('primary', 'الزر الرئيسي', 'Primary button', { required: true }),
       LINK('secondary', 'الزر الثانوي', 'Secondary button'),
-      LINK('whatsapp', 'رابط واتساب', 'WhatsApp link', { hint: l('سطر تحت الأزرار، مثل: أو تحدّث مع فريق المبيعات عبر واتساب', 'A line under the buttons, e.g. Or talk to our sales team on WhatsApp') }),
+      LINK('whatsapp', 'رابط واتساب', 'WhatsApp link', { hint: l('سطر تحت الأزرار، مثل: أو تواصل معنا عبر واتساب', 'A line under the buttons, e.g. Or message us on WhatsApp') }),
     ],
-    defaults: () => ({ title: emptyL(), text: emptyL(), primary: { label: l('ابدأ تجربتك المجانية', 'Start your free trial'), href: '/signup' }, secondary: null, whatsapp: null }),
-  }),
-  'lead-form': def({
-    type: 'lead-form', group: 'conversion', label: l('نموذج تواصل', 'Lead form'), icon: 'clipboard-pen-line',
-    variants: opts(['card', 'بطاقة', 'Card'], ['split', 'مقسّم', 'Split']),
-    schema: leadFormSchema,
-    fields: [
-      f('form', 'select', 'نوع النموذج', 'Form', { options: opts(['demo', 'طلب عرض توضيحي', 'Demo request'], ['contact', 'تواصل معنا', 'Contact']) }),
-      TITLE(), f('text', 'textarea', 'النص', 'Text', { max: 300 }), f('submitLabel', 'text', 'نص زر الإرسال', 'Submit label', { required: true, max: 40 }),
-      f('successText', 'textarea', 'رسالة النجاح', 'Success message', { required: true, max: 240 }),
-    ],
-    defaults: () => ({
-      form: 'demo' as const, title: emptyL(), text: emptyL(), submitLabel: l('إرسال الطلب', 'Send request'),
-      successText: l('تم استلام طلبك، وسنتواصل معك قريبًا.', 'We received your request and will contact you soon.'),
-    }),
-  }),
-  pricing: def({
-    type: 'pricing', group: 'data', label: l('الأسعار', 'Pricing'), icon: 'badge-percent', dataBound: 'pricing',
-    variants: opts(['cards', 'بطاقات', 'Cards'], ['teaser', 'مختصرة بجوار المزايا', 'Teaser'], ['payments', 'طرق الدفع', 'Payment methods']),
-    schema: pricingSchema,
-    fields: [
-      TITLE(), SUBTITLE(), f('showToggle', 'toggle', 'التبديل بين الشهري والسنوي', 'Monthly / yearly toggle', { variants: ['cards'] }),
-      f('defaultPeriod', 'select', 'الفترة الافتراضية', 'Default period', { variants: ['cards'], options: opts(['month', 'شهري', 'Monthly'], ['year', 'سنوي', 'Yearly']) }),
-      f('planCodes', 'tags', 'الباقات المعروضة', 'Plans shown', { max: 6, variants: ['cards', 'teaser'], hint: l('اتركه فارغًا لعرض كل الباقات العامة', 'Leave empty to show every public plan') }),
-      f('note', 'textarea', 'ملاحظة أسفل الأسعار', 'Note', { max: 300 }),
-      BULLETS(8, 80, { variants: ['teaser'], hint: l('تظهر بجوار بطاقة الباقة؛ اتركها فارغة لعرض مزايا الباقة', 'Shown beside the plan card; leave empty to show the plan’s features') }),
-      f('paymentMethods', 'list', 'طرق الدفع', 'Payment methods', {
-        max: 8, variants: ['payments'],
-        item: [ICON, f('label', 'text', 'الاسم', 'Name', { required: true, max: 60 }), MEDIA('media', 'الشعار', 'Logo')],
-      }),
-    ],
-    defaults: () => ({
-      title: emptyL(), subtitle: emptyL(), showToggle: true, defaultPeriod: 'month' as const, planCodes: [], note: l('الأسعار شاملة ضريبة القيمة المضافة 14%', 'Prices include 14% VAT'),
-      bullets: [], paymentMethods: [],
-    }),
+    defaults: () => ({ title: emptyL(), text: emptyL(), primary: { label: l('ابدأ الآن', 'Get started'), href: '/learn/login' }, secondary: null, whatsapp: null }),
   }),
   faq: def({
     type: 'faq', group: 'data', label: l('الأسئلة الشائعة', 'FAQ'), icon: 'circle-question-mark', dataBound: 'faq',
@@ -544,20 +444,6 @@ export const SITE_BLOCKS = {
       LINK('more', 'رابط تحت الأسئلة', 'Link under the questions', { hint: l('مثل: لم تجد إجابتك؟ تواصل معنا', 'e.g. Didn’t find your answer? Contact us') }),
     ],
     defaults: () => ({ title: l('الأسئلة الشائعة', 'Frequently asked questions'), items: [], jsonLd: true, more: null }),
-  }),
-  'blog-latest': def({
-    type: 'blog-latest', group: 'data', label: l('أحدث المقالات', 'Latest posts'), icon: 'newspaper', dataBound: 'posts',
-    variants: opts(['cards', 'بطاقات', 'Cards'], ['list', 'قائمة', 'List']),
-    schema: blogLatestSchema,
-    fields: [TITLE(), f('kind', 'select', 'المصدر', 'Source', { options: opts(['blog', 'المدونة', 'Blog'], ['help', 'مركز المساعدة', 'Help center']) }), f('count', 'select', 'العدد', 'Count', { options: opts(['3', '3', '3'], ['6', '6', '6']) }), f('tag', 'text', 'الوسم', 'Tag', { bilingual: false, max: 40 })],
-    defaults: () => ({ title: emptyL(), kind: 'blog' as const, count: 3 as const, tag: null }),
-  }),
-  'help-search': def({
-    type: 'help-search', group: 'data', label: l('البحث في مركز المساعدة', 'Help search'), icon: 'search', dataBound: 'help',
-    variants: opts(['default', 'افتراضي', 'Default']),
-    schema: helpSearchSchema,
-    fields: [TITLE(), f('placeholder', 'text', 'نص الحقل', 'Placeholder', { max: 80 }), f('showCategories', 'toggle', 'عرض الأقسام', 'Show categories')],
-    defaults: () => ({ title: l('كيف يمكننا مساعدتك؟', 'How can we help?'), placeholder: l('اكتب سؤالك للبحث', 'Type your question'), showCategories: true }),
   }),
 } as const;
 
