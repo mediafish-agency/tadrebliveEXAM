@@ -11,6 +11,11 @@ const SiteEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   BIND: z.string().default('127.0.0.1'),
   SITE_PORT: z.coerce.number().int().min(1).max(65535).default(3101),
+  /**
+   * the BFF's port (the same env file): the course pages read its catalog at http://127.0.0.1:PORT.
+   * shortcut: assumes the BFF listens on loopback (deploy: BIND=127.0.0.1); add a SITE_API_URL key if it ever moves
+   */
+  PORT: z.coerce.number().int().min(1).max(65535).default(3100),
   /** the public site's origin: canonical, OG and sitemap URLs in production */
   PUBLIC_ORIGIN: httpUrl.default('http://localhost:3100'),
   DATABASE_URL: pgUrl,

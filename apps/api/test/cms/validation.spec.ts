@@ -231,5 +231,8 @@ describe('page paths', () => {
     for (const slug of ['learn', 'learn/login', 'api', 'api/catalog', 'files/x', 'courses/physics', 'en', 'en/pricing']) {
       expect(isRoutablePageSlug('standard', slug), slug).toBe(false);
     }
+    // a course page sits at its course's address, one segment under /courses/, and nowhere else
+    expect(isRoutablePageSlug('course', 'courses/physics-1')).toBe(true);
+    for (const slug of ['physics-1', 'courses', 'courses/a/b', 'learn/x']) expect(isRoutablePageSlug('course', slug), slug).toBe(false);
   });
 });

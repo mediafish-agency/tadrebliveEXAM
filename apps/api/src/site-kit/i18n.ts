@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/src/site-kit/i18n.ts (commit 22554e87), changed: exam's chrome texts only (no plans, forms, consent, sign-in, blog or help).
+// Copied from ECMS Pro apps/api/src/site-kit/i18n.ts (commit 22554e87), changed: exam's chrome texts only (no plans, forms, consent, sign-in, blog or help); the course page's.
 /**
  * The chrome texts of the public site: everything site-kit prints around the CMS content (skip link, menus, the built-in
  * 404 / 500 used until the CMS pages are published). Arabic is Egyptian Modern Standard Arabic (verbal nouns on controls,
@@ -49,6 +49,10 @@ export const CHROME = {
   errorTitle: l('حدث خطأ', 'Something went wrong'),
   errorBody: l('تعذّر عرض هذه الصفحة الآن. حاول مرة أخرى بعد قليل.', 'This page cannot be shown right now. Try again in a moment.'),
   retry: l('إعادة المحاولة', 'Try again'),
+  /* the course page (site-kit/course.ts) */
+  priceFrom: l('يبدأ من {{price}}', 'From {{price}}'),
+  pricesAfterLogin: l('تظهر الأسعار بعد تسجيل الدخول', 'Prices are shown after you sign in'),
+  courseCta: l('سجّل الدخول للاشتراك', 'Sign in to subscribe'),
 } as const satisfies Record<string, L>;
 
 export type ChromeKey = keyof typeof CHROME;

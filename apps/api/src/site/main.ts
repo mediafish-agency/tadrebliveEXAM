@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/src/site/main.ts (commit 22554e87), changed: exam's own env (site/env.ts), one host, no center payloads or rate limits.
+// Copied from ECMS Pro apps/api/src/site/main.ts (commit 22554e87), changed: exam's own env (site/env.ts), one host, no center payloads or rate limits; the course catalog from the BFF (site/catalog.ts).
 /**
  * exam-site — the public-site renderer (03 D10). A second Node process built from apps/api (dist/site/main.js; systemd
  * unit exam-site, SITE_PORT on loopback). It reads only PUBLISHED content with a read-only pool of 2, renders with
@@ -11,6 +11,7 @@
 import { siteKeyFrom } from '../cms/site-key.js';
 import { loadWebAssets, resolveWebDist } from './assets.js';
 import { HtmlCache } from './cache.js';
+import { SiteCatalog } from './catalog.js';
 import { createSitePool, PgSiteSource } from './db.js';
 import { parseSiteEnv } from './env.js';
 import { createSiteServer } from './server.js';
@@ -32,9 +33,10 @@ if (!siteKey) log('warn', 'exam-site: EXAM_SECRET_KEY is not set; /__site/purge 
 const pool = createSitePool(e);
 const store = new SiteStore(new PgSiteSource(pool));
 const html = new HtmlCache(e.SITE_CACHE_MB * 1024 * 1024);
+const catalog = new SiteCatalog(`http://127.0.0.1:${e.PORT}`, fetch, Date.now, (error) => log('warn', 'exam-site catalog unavailable', { error }));
 
 const server = createSiteServer({
-  store, html, assets, siteKey, origin: production ? e.PUBLIC_ORIGIN : null,
+  store, html, catalog, assets, siteKey, origin: production ? e.PUBLIC_ORIGIN : null,
   devStatic: production ? null : { filesDir: e.FILES_DIR }, log,
 });
 
