@@ -74,9 +74,6 @@ beforeAll(async () => {
   const { dbReachable } = await import('./test-env.js');
   dbUp = await dbReachable();
   if (!dbUp) return;
-  const db = await import('../src/db/db.js');
-  const { migrate } = await import('drizzle-orm/node-postgres/migrator');
-  await migrate(db.database().db, { migrationsFolder: new URL('../drizzle', import.meta.url).pathname });
   const { Test } = await import('@nestjs/testing');
   const { AppModule } = await import('../src/app.module.js');
   const { configureApp } = await import('../src/core/http/app-setup.js');

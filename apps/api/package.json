@@ -8,7 +8,8 @@
     "dev": "tsc -p tsconfig.build.json -w --preserveWatchOutput & node --env-file-if-exists=.env --watch dist/main.js",
     "start": "node --env-file-if-exists=.env dist/main.js",
     "db:generate": "drizzle-kit generate",
-    "migrate": "node --env-file-if-exists=.env dist/cli/migrate.js"
+    "migrate": "node --env-file-if-exists=.env dist/cli/migrate.js",
+    "admin": "node --env-file-if-exists=.env dist/cli/admin.js"
   },
   "dependencies": {
     "@nestjs/common": "12.6.3",

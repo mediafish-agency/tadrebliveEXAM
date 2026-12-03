@@ -20,6 +20,8 @@ const EnvSchema = z.object({
   BIND: z.string().default('127.0.0.1'),
   /** the site's own origin: the CSRF Origin check compares against it */
   PUBLIC_ORIGIN: httpUrl.default('http://localhost:3100'),
+  /** admin.exam.tadreb.live's origin: /api/admin/* is CSRF-checked against it instead (03 D6) */
+  ADMIN_ORIGIN: httpUrl.default('http://localhost:4320'),
   DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, 'DATABASE_URL must be a postgres:// URL'),
   /** a CA file = TLS to the database with that CA verified (production: the DB VPS) */
   DB_SSL_CA: optionalText,
@@ -48,7 +50,7 @@ const EnvSchema = z.object({
   TURNSTILE_SITE_KEY: optionalText,
 }).superRefine((e, ctx) => {
   if (e.NODE_ENV !== 'production') return;
-  for (const key of ['PUBLIC_ORIGIN', 'ODOO_URL', 'MOODLE_URL'] as const) {
+  for (const key of ['PUBLIC_ORIGIN', 'ADMIN_ORIGIN', 'ODOO_URL', 'MOODLE_URL'] as const) {
     if (!e[key].startsWith('https://')) ctx.addIssue({ code: 'custom', path: [key], message: `${key} must be https in production` });
   }
 });

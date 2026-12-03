@@ -1,7 +1,8 @@
 /**
  * CSRF for the cookie session (05 §3): every request that is not GET/HEAD/OPTIONS must carry `X-Exam: 1` (a custom
- * header forces a CORS preflight, which a cross-site page cannot pass), and a present Origin must be PUBLIC_ORIGIN.
- * The SameSite=Lax cookie is the second layer. Pattern from ECMS Pro `assertSameOriginApiCall` (auth/cookies.ts).
+ * header forces a CORS preflight, which a cross-site page cannot pass), and a present Origin must be PUBLIC_ORIGIN —
+ * or ADMIN_ORIGIN for the admin site's routes (/api/admin/*, 03 D6): neither site can write through the other's
+ * routes. The SameSite cookie is the second layer. Pattern from ECMS Pro `assertSameOriginApiCall` (auth/cookies.ts).
  */
 import { type CanActivate, type ExecutionContext, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
@@ -20,7 +21,8 @@ export function assertSameOrigin(req: Request, publicOrigin: string): void {
 @Injectable()
 export class CsrfGuard implements CanActivate {
   canActivate(ctx: ExecutionContext): boolean {
-    assertSameOrigin(ctx.switchToHttp().getRequest<Request>(), env().PUBLIC_ORIGIN);
+    const req = ctx.switchToHttp().getRequest<Request>();
+    assertSameOrigin(req, req.path.startsWith('/api/admin/') ? env().ADMIN_ORIGIN : env().PUBLIC_ORIGIN);
     return true;
   }
 }

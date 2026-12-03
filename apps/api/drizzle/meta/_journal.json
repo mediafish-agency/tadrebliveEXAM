@@ -8,6 +8,20 @@
       "when": 1796287614716,
       "tag": "0000_session",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796298870504,
+      "tag": "0001_admin",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796299263053,
+      "tag": "0002_web_course",
+      "breakpoints": true
     }
   ]
 }
