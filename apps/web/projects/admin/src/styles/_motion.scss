@@ -1,0 +1,25 @@
+// Copied from ECMS Pro apps/web/src/styles/_motion.scss (commit 22554e87), unchanged.
+// One orchestrated entrance per page + small, purposeful interactions. Disabled for reduced motion.
+@mixin apply() {
+  @keyframes ecms-rise {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes ecms-fade { from { opacity: 0; } to { opacity: 1; } }
+
+  .enter { animation: ecms-rise 420ms var(--ecms-ease) both; }
+  // staggered children: <div class="stagger"> … children get delays
+  .stagger > * { animation: ecms-rise 460ms var(--ecms-ease) both; }
+  @for $i from 1 through 12 {
+    .stagger > *:nth-child(#{$i}) { animation-delay: #{($i - 1) * 55}ms; }
+  }
+  .fade-in { animation: ecms-fade 300ms ease-out both; }
+
+  .nudge-chevron .chevron { transition: transform var(--ecms-dur) var(--ecms-ease); }
+  .nudge-chevron:hover .chevron { transform: translateX(calc(3px * var(--tui-inline, 1))) rotate(calc(45deg * var(--tui-inline, 1))); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .enter, .stagger > *, .fade-in { animation: none !important; }
+    * { transition-duration: 0.01ms !important; }
+  }
+}

@@ -16,7 +16,10 @@ import { AdminSession } from './admin';
       <header class="top">
         <strong>{{ 'app.name' | transloco }}</strong>
         @if (session.email()) {
-          <nav><a routerLink="/courses" routerLinkActive="active">{{ 'app.courses' | transloco }}</a></nav>
+          <nav>
+            <a routerLink="/courses" routerLinkActive="active">{{ 'app.courses' | transloco }}</a>
+            <a routerLink="/content" routerLinkActive="active">{{ 'app.content' | transloco }}</a>
+          </nav>
         }
         <span class="end">
           @if (session.email(); as email) {
@@ -32,7 +35,8 @@ import { AdminSession } from './admin';
     </tui-root>
   `,
   styles: `
-    .top { display: flex; gap: 1.5rem; align-items: center; padding: .75rem 1.25rem; background: var(--tui-background-base); border-block-end: 1px solid var(--tui-border-normal); }
+    .top { display: flex; gap: 1.5rem; align-items: center; block-size: var(--ecms-topbar-h); padding: 0 1.25rem; background: var(--tui-background-base); border-block-end: 1px solid var(--tui-border-normal); }
+    nav { display: flex; gap: 1rem; }
     nav a { color: var(--tui-text-secondary); text-decoration: none; font-weight: 500; }
     nav a.active { color: var(--tui-text-primary); }
     .end { margin-inline-start: auto; display: flex; gap: .5rem; align-items: center; }

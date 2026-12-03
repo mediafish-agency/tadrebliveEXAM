@@ -1,7 +1,8 @@
 import { HttpClient } from '@angular/common/http';
-import { DOCUMENT, Injectable, effect, inject, signal } from '@angular/core';
+import { DOCUMENT, Injectable, computed, effect, inject, signal } from '@angular/core';
 import { type Direction, Directionality } from '@angular/cdk/bidi';
 import { type Translation, type TranslocoLoader, TranslocoService } from '@jsverse/transloco';
+import type { L } from '@exam/shared';
 
 export type Lang = 'ar' | 'en';
 const KEY = 'exam.lang';
@@ -9,7 +10,7 @@ const KEY = 'exam.lang';
 /**
  * Arabic (ar-EG, RTL) by default, English on request; the choice is kept in localStorage. Switching is live: <html
  * lang dir> (Taiga reads RTL from it), CDK Directionality and Transloco. From ECMS Pro core/i18n/i18n.service.ts
- * (22554e87), without its numerals and bilingual-label helpers.
+ * (22554e87), without its numerals (always Latin digits); `l()` / `t()` are what the site editor (admin) uses.
  */
 @Injectable({ providedIn: 'root' })
 export class I18nService {
@@ -18,8 +19,17 @@ export class I18nService {
   private bidi = inject(Directionality);
 
   readonly lang = signal<Lang>(stored() === 'en' ? 'en' : 'ar');
+  readonly dir = computed<Direction>(() => (this.lang() === 'ar' ? 'rtl' : 'ltr'));
+  readonly isRtl = computed(() => this.dir() === 'rtl');
+  /** Intl locale of every formatter (Latin digits in Arabic too) */
+  readonly locale = computed(() => (this.lang() === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB'));
+  /** bumped whenever a translation file (core or scope) arrives, so `t()` inside computed/effects re-evaluates */
+  private readonly loaded = signal(0);
 
   constructor() {
+    this.transloco.events$.subscribe((e) => {
+      if (e.type === 'translationLoadSuccess') this.loaded.update((n) => n + 1);
+    });
     effect(() => {
       const lang = this.lang();
       const dir: Direction = lang === 'ar' ? 'rtl' : 'ltr';
@@ -41,6 +51,21 @@ export class I18nService {
 
   toggle(): void {
     this.lang.update((l) => (l === 'ar' ? 'en' : 'ar'));
+  }
+
+  /** The current-language string of a bilingual label. */
+  l(label: L | null | undefined): string {
+    if (!label) return '';
+    return label[this.lang()] || label.ar || label.en;
+  }
+
+  /** Translate a key; reactive (signals) to the language and to translation files loading. */
+  t(key: string, params?: Record<string, unknown>): string {
+    this.lang();
+    this.loaded();
+    // until the language file arrives every key is "missing": render nothing (`loaded` re-runs callers) instead of the raw key
+    if (Object.keys(this.transloco.getTranslation(this.transloco.getActiveLang())).length === 0) return '';
+    return this.transloco.translate(key, params);
   }
 }
 

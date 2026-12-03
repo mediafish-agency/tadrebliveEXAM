@@ -20,5 +20,5 @@
     "strictTemplates": true
   },
   "files": [],
-  "references": [{ "path": "./tsconfig.app.json" }]
+  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./projects/admin/tsconfig.app.json" }]
 }
