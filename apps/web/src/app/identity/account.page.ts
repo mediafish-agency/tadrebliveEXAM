@@ -9,16 +9,18 @@ import { firstValueFrom } from 'rxjs';
 import { type ApiError, apiError, errorParams } from '../core/api';
 import { Session, type User } from '../core/session';
 import { passwordProblem } from './password';
+import { ProfileCard } from './profile';
 
-/** The logged-in student: name, change password (02 I11), logout (I15: this browser only; the app stays signed in). */
+/** The logged-in student: profile (02 I13), change password (I11), logout (I15: this browser only; the app stays signed in). */
 @Component({
   selector: 'exam-account',
-  imports: [FormsModule, TranslocoPipe, TuiButton, TuiButtonLoading, TuiIcon, TuiInput, TuiLabel, TuiPassword, TuiTextfield],
+  imports: [FormsModule, ProfileCard, TranslocoPipe, TuiButton, TuiButtonLoading, TuiIcon, TuiInput, TuiLabel, TuiPassword, TuiTextfield],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <main class="exam-page">
       <div class="exam-card">
         <h1>{{ 'account.hello' | transloco: { name: session.user()?.fullname ?? '' } }}</h1>
+        <exam-profile (expired)="out()" />
         <form class="pw" (ngSubmit)="change()">
           <h2>{{ 'account.change_password' | transloco }}</h2>
           <tui-textfield>
@@ -95,7 +97,7 @@ export class AccountPage {
     await this.out();
   }
 
-  private async out(): Promise<void> {
+  protected async out(): Promise<void> {
     this.session.user.set(null);
     await this.router.navigateByUrl('/login');
   }
