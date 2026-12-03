@@ -43,6 +43,7 @@ type LoginAnswer = { status: 'ok'; user: User } | { status: 'select_account'; ac
           @if (error(); as e) { <p class="exam-error" role="alert">{{ e.key | transloco: params() }}</p> }
           <button tuiButton type="submit" appearance="accent" [loading]="busy()" [disabled]="!ready()">{{ 'login.submit' | transloco }}</button>
           <a routerLink="/forgot">{{ 'login.forgot' | transloco }}</a>
+          <a routerLink="/register">{{ 'login.register' | transloco }}</a>
         </form>
       }
     </main>
