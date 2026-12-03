@@ -10,6 +10,7 @@
     "db:generate": "drizzle-kit generate",
     "migrate": "node --env-file-if-exists=.env dist/cli/migrate.js",
     "admin": "node --env-file-if-exists=.env dist/cli/admin.js",
+    "content": "node --env-file-if-exists=.env dist/cli/content.js",
     "start:site": "node --env-file-if-exists=.env dist/site/main.js"
   },
   "dependencies": {
