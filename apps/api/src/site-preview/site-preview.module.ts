@@ -1,6 +1,7 @@
-// Copied from ECMS Pro apps/api/src/site-preview/site-preview.module.ts (commit 22554e87), changed: exam (03 D10): AdminModule for the guard.
+// Copied from ECMS Pro apps/api/src/site-preview/site-preview.module.ts (commit 22554e87), changed: exam (03 D10): AdminModule for the guard; CatalogModule for the course pages.
 import { Module } from '@nestjs/common';
 import { AdminModule } from '../admin/admin.module.js';
+import { CatalogModule } from '../catalog/catalog.module.js';
 import { PreviewController, PreviewTokenController } from './preview.controller.js';
 import { PreviewService } from './preview.service.js';
 
@@ -12,7 +13,7 @@ import { PreviewService } from './preview.service.js';
  * @exam/shared site/preview-protocol.ts.
  */
 @Module({
-  imports: [AdminModule],
+  imports: [AdminModule, CatalogModule],
   controllers: [PreviewTokenController, PreviewController],
   providers: [PreviewService],
 })

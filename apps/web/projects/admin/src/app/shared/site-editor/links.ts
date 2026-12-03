@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/web/src/app/shared/site-editor/links.ts (commit 22554e87), changed: exam's built-in paths.
+// Copied from ECMS Pro apps/web/src/app/shared/site-editor/links.ts (commit 22554e87), changed: exam's built-in paths (the student SPA, /courses/*).
 /**
  * Links in the editor (docs/SAAS-DESIGN.md §5.3 "Pickers"): a target is a CMS page (its public path), an in-page
  * anchor (`#pricing`) or a URL from the allowlist `https | mailto | tel | wa.me | same-site path` (@ecms/shared
@@ -23,10 +23,11 @@ export const englishPath = (path: string): string => (path === '/' ? '/en' : `/e
 
 /**
  * Same-site paths that are not CMS pages but always exist on exam.tadreb.live (the student SPA, the site server's
- * robots and sitemap, uploaded files; apps/api cms/publish-check.ts internalLinkOk): a link to them is never «broken».
+ * robots and sitemap, uploaded files, the chosen courses' pages; apps/api cms/publish-check.ts internalLinkOk, which also
+ * checks the file or the course exists): a link to them is never «broken» here.
  * Trailing `*` = the path and anything under it.
  */
-export const BUILT_IN_PATHS: readonly string[] = ['/learn*', '/robots.txt', '/sitemap.xml', '/files/*'];
+export const BUILT_IN_PATHS: readonly string[] = ['/learn*', '/robots.txt', '/sitemap.xml', '/files/*', '/courses/*'];
 
 const builtIn = (path: string): boolean =>
   BUILT_IN_PATHS.some((p) => {

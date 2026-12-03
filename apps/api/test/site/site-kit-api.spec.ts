@@ -110,6 +110,6 @@ describe('site-kit seam', () => {
     const { page: _p, ...rest } = live(page(doc()));
     for (const view of views) seen.add(typeOf(renderPlatformView({ ...rest, view }).html));
     for (const t of seen) expect(isSitePageType(t)).toBe(true);
-    expect(seen.size).toBe(7); // 7 page kinds (the built-in 404 / 500 share the system pages' types)
+    expect(seen.size).toBe(8); // 8 page kinds (the built-in 404 / 500 share the system pages' types)
   });
 });

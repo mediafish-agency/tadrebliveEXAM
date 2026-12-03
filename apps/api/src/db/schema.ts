@@ -114,7 +114,7 @@ export const cmsPages = pgTable('cms_pages', {
   createdAt: ts().notNull().defaultNow(),
   updatedAt: ts().notNull().defaultNow(),
 }, (t) => [
-  check('cms_pages_kind_chk', sql`${t.kind} in ('home','about','contact','landing','standard','system_404','system_500')`),
+  check('cms_pages_kind_chk', sql`${t.kind} in ('home','about','contact','landing','standard','course','system_404','system_500')`),
   check('cms_pages_status_chk', sql`${t.status} in ('draft','published','scheduled','archived')`),
   check('cms_pages_draft_size_chk', sql`octet_length(${t.draft}::text) <= 262144`),
 ]);

@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/src/site-kit/types.ts (commit 22554e87), changed: no settings, plans or posts (exam: the product name is site-kit's own).
+// Copied from ECMS Pro apps/api/src/site-kit/types.ts (commit 22554e87), changed: no settings, plans or posts (exam: the product name is site-kit's own); SiteCourseView (exam's course pages).
 /**
  * The data site-kit renders, as the callers load it (ecms-site: the published rows; the API's preview: the drafts).
  * The seam (api.ts) re-exports these under the same names; everything here is plain data, never a DB row object.
@@ -39,6 +39,18 @@ export interface SiteGlobalsView {
 }
 
 /** A media row a page references (block images, OG image, logos): variants, size and alt text. */
+/**
+ * A chosen, published course as the BFF's public catalog gives it (GET /api/catalog, CatalogService.publicCourses), in
+ * one language: the admin's texts (the title falls back to Odoo's name) and the lowest price line ("from").
+ */
+export interface SiteCourseView {
+  slug: string;
+  title: string;
+  summary: string;
+  category: string;
+  from: { amount: number; currency_code: string } | null;
+}
+
 export type SiteMediaView = Pick<CmsMediaDto, 'id' | 'mime' | 'width' | 'height' | 'variants' | 'ogVariant' | 'alt' | 'focal'>;
 
 /** The site bundle's URLs: ecms-site hashes the files at boot (`/site.css?v=<sha8>`). */

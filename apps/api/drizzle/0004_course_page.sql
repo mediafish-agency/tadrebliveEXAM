@@ -1,0 +1,2 @@
+ALTER TABLE "cms_pages" DROP CONSTRAINT "cms_pages_kind_chk";--> statement-breakpoint
+ALTER TABLE "cms_pages" ADD CONSTRAINT "cms_pages_kind_chk" CHECK ("cms_pages"."kind" in ('home','about','contact','landing','standard','course','system_404','system_500'));

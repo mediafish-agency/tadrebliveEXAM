@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/src/site-kit/sitemap.ts (commit 22554e87), changed: pages only (no posts), exam's robots and security.txt.
+// Copied from ECMS Pro apps/api/src/site-kit/sitemap.ts (commit 22554e87), changed: pages only (no posts), exam's robots and security.txt, the course pages from the catalog.
 /**
  * `sitemap.xml`, `robots.txt` and `/.well-known/security.txt` of the public host:
  *  - sitemap: every indexable page, per language, with `lastmod` and `xhtml:link` alternates when both languages are
@@ -8,6 +8,7 @@
  */
 import { HREFLANG, ROBOTS_DISALLOW, type Lang } from '@exam/shared';
 import { esc } from './html.js';
+import { langPath } from './url.js';
 import { sitePagePath } from './paths.js';
 import { pageComplete } from './seo.js';
 import type { SitePageView } from './types.js';
@@ -18,11 +19,19 @@ export interface SitemapEntry {
   lastmod: string | null;
 }
 
-/** The sitemap entries of the published content. */
-export function sitemapEntries(input: { pages: readonly SitePageView[] }): SitemapEntry[] {
+/**
+ * The sitemap entries of the published content. A course page is listed once per course of the catalog (both
+ * languages); a CMS page of kind `course` only adds to it (its noindex hides the course page).
+ */
+export function sitemapEntries(input: { pages: readonly SitePageView[]; courses?: readonly { slug: string }[] }): SitemapEntry[] {
   const out: SitemapEntry[] = [];
+  const hidden = new Set(input.pages.filter((p) => p.kind === 'course' && p.doc.seo.noindex).map((p) => p.slug));
+  for (const c of input.courses ?? []) {
+    const path = `/courses/${c.slug}`;
+    if (!hidden.has(path.slice(1))) out.push({ paths: { ar: path, en: langPath(path, 'en') }, lastmod: null });
+  }
   for (const p of input.pages) {
-    if (p.doc.seo.noindex) continue;
+    if (p.doc.seo.noindex || p.kind === 'course') continue;
     const paths: Partial<Record<Lang, string>> = {};
     for (const lang of ['ar', 'en'] as const) {
       const path = sitePagePath(p, lang);

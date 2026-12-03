@@ -20,7 +20,7 @@ import { langPath, linkRel } from './url.js';
 const l = (ar: string, en: string): L => ({ ar, en });
 
 /** The student site's login (the SPA, apps/web). */
-const SIGN_IN = '/learn/login';
+export const SIGN_IN = '/learn/login';
 
 /** Nav when `cms_globals.nav` was never published. */
 const DEFAULT_NAV: CmsNavLink[] = [

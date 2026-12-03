@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/src/site/server.ts (commit 22554e87), changed: exam (03 D10): one host, CMS pages only (no blog, help, /signin, redirects, center hosts or rate limits); no page reads the query.
+// Copied from ECMS Pro apps/api/src/site/server.ts (commit 22554e87), changed: exam (03 D10): one host, CMS pages only (no blog, help, /signin, redirects, center hosts or rate limits); no page reads the query; course pages from the BFF's catalog.
 /**
  * The site server's HTTP handler. Plain node:http, no framework:
  *  - GET / HEAD only (405 otherwise); `X-ECMS-Renderer: site` on every response;
@@ -14,16 +14,19 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, resolve, sep } from 'node:path';
 import { SITE_INTERNAL_PATHS, SITE_INTERNAL_PREFIX, SITE_KEY_HEADER, SITE_RENDERER_HEADER, SITE_RENDERER_VALUE, SITE_SCOPE_PLATFORM, type Lang } from '@exam/shared';
 import { isValidSiteKey } from '../cms/site-key.js';
-import { renderPlatformPage, renderPlatformView, type RenderResult, type SitePageView, type SiteView } from '../site-kit/api.js';
+import { renderCoursePage, renderPlatformPage, renderPlatformView, type RenderResult, type SitePageView, type SiteView } from '../site-kit/api.js';
 import { robotsTxt, securityTxt, sitemapEntries, sitemapXml } from '../site-kit/sitemap.js';
 import { splitLang } from '../site-kit/url.js';
 import type { WebAssets } from './assets.js';
 import { etagMatches, htmlCacheKey, weakEtag, type CachedResponse, type HtmlCache } from './cache.js';
+import type { SiteCatalog } from './catalog.js';
 import type { Snapshot, SiteStore } from './store.js';
 
 export interface SiteServerDeps {
   store: SiteStore;
   html: HtmlCache;
+  /** the chosen courses (/courses/<slug>, the sitemap) */
+  catalog: Pick<SiteCatalog, 'courses'>;
   assets: WebAssets;
   /** the X-ECMS-Site-Key the purge must present (null: purge refused) */
   siteKey: string | null;
@@ -105,6 +108,27 @@ export function createSiteHandler(d: SiteServerDeps): (req: IncomingMessage, res
     } catch {
       return null;
     }
+  };
+
+  /** /courses/<slug>: a course of the catalog (404 otherwise), with the CMS page of kind `course` at that address when published. */
+  const coursePage = async (req: IncomingMessage, res: ServerResponse, snap: Snapshot, origin: string, lang: Lang, rawPath: string, path: string, slug: string) => {
+    const cat = await d.catalog.courses(lang);
+    if (!cat) {
+      const r = serverError(snap, origin, lang, rawPath);
+      return write(res, req, 503, { ...(r?.headers ?? TEXT), 'Cache-Control': NO_STORE, 'Retry-After': '30' }, r?.html ?? 'Service Unavailable');
+    }
+    const course = cat.courses.find((c) => c.slug === slug);
+    if (!course) {
+      const r = notFound(snap, origin, lang, rawPath);
+      return write(res, req, 404, { ...r.headers, 'Cache-Control': NO_STORE }, r.html);
+    }
+    const extra = snap.pagesByPath.get(path);
+    const page = extra?.kind === 'course' && extra.langs.includes(lang) ? extra : null;
+    return answer(req, res, `${htmlCacheKey(origin, lang, rawPath, {}, [], snap.epoch)}|${cat.at}`, () => {
+      const r = renderCoursePage({ ...base(snap, origin, lang, rawPath), course, page, preview: false, csp: 'site' });
+      for (const s of r.skipped ?? []) if (s.reason === 'error') d.log('error', 'site_section_failed', { page: path, section: s.id, error: String((s.error as Error)?.message ?? s.error) });
+      return { status: r.status, headers: r.headers, body: r.html };
+    });
   };
 
   const internal = async (req: IncomingMessage, res: ServerResponse, path: string) => {
@@ -192,9 +216,11 @@ export function createSiteHandler(d: SiteServerDeps): (req: IncomingMessage, res
     const k = `${origin}|${snap.epoch}`;
     if (rawPath === '/robots.txt') return answer(req, res, `${k}|robots`, () => ({ status: 200, headers: { ...TEXT, 'Cache-Control': REVALIDATE }, body: robotsTxt(origin) }));
     if (rawPath === '/sitemap.xml') {
-      return answer(req, res, `${k}|sitemap`, () => ({
+      // without the catalog (the BFF down since boot) the sitemap still lists the pages
+      const cat = await d.catalog.courses('ar');
+      return answer(req, res, `${k}|sitemap|${cat?.at ?? 0}`, () => ({
         status: 200, headers: { 'Content-Type': 'application/xml; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': REVALIDATE },
-        body: sitemapXml(origin, sitemapEntries({ pages: snap.pages })),
+        body: sitemapXml(origin, sitemapEntries({ pages: snap.pages, courses: cat?.courses ?? [] })),
       }));
     }
     if (rawPath === '/.well-known/security.txt') {
@@ -203,6 +229,8 @@ export function createSiteHandler(d: SiteServerDeps): (req: IncomingMessage, res
 
     const { lang, path } = splitLang(rawPath);
     try {
+      const course = /^\/courses\/([^/]+)$/.exec(path);
+      if (course) return await coursePage(req, res, snap, origin, lang, rawPath, path, course[1]!);
       const page = snap.pagesByPath.get(path);
       if (!page || page.kind === 'system_404' || page.kind === 'system_500' || !page.langs.includes(lang)) {
         // never stored per path: random paths must not fill the cache

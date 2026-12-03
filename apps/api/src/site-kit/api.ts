@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/src/site-kit/api.ts (commit 22554e87), changed: exam (03 D10): no plans, settings, posts or campaign keys; the site key is cms/site-key.ts.
+// Copied from ECMS Pro apps/api/src/site-kit/api.ts (commit 22554e87), changed: exam (03 D10): no plans, settings, posts or campaign keys; the site key is cms/site-key.ts; renderCoursePage().
 /**
  * The site-kit SEAM: the only entry points of the public-site renderer. The site server (apps/api/src/site) renders
  * published pages with renderPlatformPage() and the built-in 404 / 500 with renderPlatformView(); the draft preview
@@ -9,18 +9,21 @@
 import type { Lang } from '@exam/shared';
 import { composeSections, pageHeroFor } from './blocks/index.js';
 import { PRODUCT_NAME, type RenderCtx } from './context.js';
+import { courseHeader, courseJsonLd } from './course.js';
 import { buildCsp, type SiteCspMode } from './csp.js';
+import { html } from './html.js';
 import { tl } from './i18n.js';
 import { organization, website } from './jsonld.js';
 import { renderDocument } from './layout.js';
 import { PAGE_KIND_TYPES } from './page-types.js';
 import { sitePagePath } from './paths.js';
 import { pageComplete, type HeadSeo } from './seo.js';
-import type { SiteAssetUrls, SiteGlobalsView, SiteMediaView, SitePageView } from './types.js';
+import type { SiteAssetUrls, SiteCourseView, SiteGlobalsView, SiteMediaView, SitePageView } from './types.js';
+import { langPath } from './url.js';
 import { renderView, type SiteView } from './views.js';
 
 export type { SiteCspMode } from './csp.js';
-export type { SiteAssetUrls, SiteGlobalsView, SiteMediaView, SitePageView } from './types.js';
+export type { SiteAssetUrls, SiteCourseView, SiteGlobalsView, SiteMediaView, SitePageView } from './types.js';
 export type { SiteView } from './views.js';
 /** The public path of a CMS page (the preview's `path`). */
 export { sitePagePath } from './paths.js';
@@ -60,6 +63,12 @@ export interface PreviewRenderInput extends SiteRenderBase {
   csp: 'preview';
 }
 
+/**
+ * A course page (/courses/<slug>, live or previewed): the course from the BFF's catalog, and the CMS page of kind
+ * `course` at that address when there is one (its sections under the course header, its SEO texts first).
+ */
+export type CourseRenderInput = (Omit<PlatformRenderInput, 'page'> | Omit<PreviewRenderInput, 'page'>) & { course: SiteCourseView; page: SitePageView | null };
+
 /** The site server: one of the site's own views (the built-in 404 / 500). */
 export interface PlatformViewRenderInput extends Omit<SiteRenderBase, 'page'> {
   view: SiteView;
@@ -91,6 +100,27 @@ export function renderPlatformPage(input: PlatformRenderInput): RenderResult {
 /** Render a page draft for the editor's preview: always 200, never indexed, never cached, sandboxed. */
 export function renderPreviewDocument(input: PreviewRenderInput): RenderResult {
   return renderPage(input);
+}
+
+/** Render a course page: always offered in both languages (the catalog has every chosen course in both). */
+export function renderCoursePage(input: CourseRenderInput): RenderResult {
+  const { course: c, page, lang } = input;
+  const ctx = contextOf(input, page);
+  const header = courseHeader(ctx, c);
+  // the header is the h1: a hero among the sections renders as an h2
+  const composed = page ? composeSections(page.doc.sections, ctx, () => html``) : { html: html``, skipped: [] };
+  const path = `/courses/${c.slug}`;
+  const other: Lang = lang === 'ar' ? 'en' : 'ar';
+  const noindex = page?.doc.seo.noindex ?? false;
+  const description = tl(page?.doc.seo.description, lang) || c.summary;
+  const seo: HeadSeo = {
+    title: tl(page?.doc.seo.title, lang) || c.title, description, path: input.path, alternates: { ar: langPath(path, 'ar'), en: langPath(path, 'en') },
+    ogType: 'website', ogImageMediaId: page?.doc.seo.ogImageMediaId ?? null, noindex,
+  };
+  const doc = renderDocument({
+    ctx, seo, main: html`${header}${composed.html}`, pageType: 'course', assets: input.assets, otherLangPath: langPath(path, other), jsonLd: [courseJsonLd(ctx, c, description)],
+  });
+  return finish(input, ctx, doc, 200, noindex, composed.skipped);
 }
 
 /** Render one of the site's own views (the built-in 404 / 500). */
@@ -147,17 +177,21 @@ function renderPage(input: PlatformRenderInput | PreviewRenderInput): RenderResu
   };
 
   const jsonLd = page.kind === 'home' ? [organization(ctx), website(ctx)] : [];
-  const html = renderDocument({ ctx, seo, main: composed.html, pageType: PAGE_KIND_TYPES[page.kind], assets: input.assets, otherLangPath, jsonLd });
+  const doc = renderDocument({ ctx, seo, main: composed.html, pageType: PAGE_KIND_TYPES[page.kind], assets: input.assets, otherLangPath, jsonLd });
+  const status = page.kind === 'system_404' ? 404 : page.kind === 'system_500' ? 500 : 200;
+  return finish(input, ctx, doc, status, noindex, composed.skipped);
+}
 
+/** The headers of a rendered document: the preview's (sandboxed, never cached, always 200) or the live site's. */
+function finish(input: { preview: boolean }, ctx: RenderCtx, html: string, status: number, noindex: boolean, skipped: RenderResult['skipped']): RenderResult {
   if (input.preview) {
     const headers: Record<string, string> = {
       ...BASE_HEADERS, 'Content-Security-Policy': buildCsp('preview'), 'X-Frame-Options': 'SAMEORIGIN', 'X-Robots-Tag': 'noindex',
       // the token is in the URL: never send it to anyone in a Referer
       'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store',
     };
-    return { status: 200, headers, html, skipped: composed.skipped };
+    return { status: 200, headers, html, skipped };
   }
-  const status = page.kind === 'system_404' ? 404 : page.kind === 'system_500' ? 500 : 200;
-  return { status, headers: liveHeaders(ctx, noindex), html, skipped: composed.skipped };
+  return { status, headers: liveHeaders(ctx, noindex), html, skipped };
 }
 

@@ -167,7 +167,8 @@
     "landing": "Campaign page",
     "system_404": "404 page",
     "system_500": "500 page",
-    "standard": "Standard page"
+    "standard": "Standard page",
+    "course": "Course page"
   },
   "pages": {
     "title": "Site pages",

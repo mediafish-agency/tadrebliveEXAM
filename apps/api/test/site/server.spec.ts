@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/test/site/server.spec.ts (commit 22554e87), changed: exam (03 D10): one host, CMS pages only (no blog, help, /signin, redirects, center hosts or limits); exam's env and site key.
+// Copied from ECMS Pro apps/api/test/site/server.spec.ts (commit 22554e87), changed: exam (03 D10): one host, CMS pages only (no blog, help, /signin, redirects, center hosts or limits); exam's env and site key; the course pages.
 /**
  * The site server's HTTP handler (src/site/server.ts) over an in-memory snapshot source: GET / HEAD only,
  * `X-ECMS-Renderer` on every answer, real statuses, trailing slashes, the HTML LRU key rules (the query never grows it),
@@ -8,10 +8,12 @@
 import { request, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Lang } from '@exam/shared';
 import { isValidSiteKey, siteKeyFrom } from '../../src/cms/site-key.js';
 import { renderPlatformPage } from '../../src/site-kit/api.js';
 import { fontUrl, type WebAssets } from '../../src/site/assets.js';
 import { HtmlCache, etagMatches, weakEtag } from '../../src/site/cache.js';
+import type { SiteCatalogAnswer } from '../../src/site/catalog.js';
 import { SITE_QUERY_TIMEOUT_MS, SITE_SESSION_OPTIONS, siteUrlConfig } from '../../src/site/db.js';
 import { SITE_ENV_KEYS, parseSiteEnv } from '../../src/site/env.js';
 import { createSiteServer, isInternalCaller } from '../../src/site/server.js';
@@ -34,6 +36,7 @@ function data(epoch: number): SiteData {
     pages: [
       row(1, 'home', 'home', [hero]), row(2, 'contact', 'contact', [hero]), row(3, 'p/spring', 'landing', [hero]), row(4, 'about', 'about', [hero], ['ar']),
       row(5, '404', 'system_404', [hero]), { ...row(6, 'broken', 'standard', [hero]), doc: { sections: 'nope', seo: 7 } },
+      row(7, 'courses/physics-1', 'course', [hero]),
     ],
     globals: [{ key: 'nav', published: { items: [{ label: l('من نحن', 'About us'), href: '/about' }], cta: null } }],
     media: [],
@@ -47,6 +50,17 @@ class MemorySource implements SiteSource {
   async load() { this.loads++; return data(this.epochNow); }
 }
 
+/** The BFF's catalog as exam-site sees it (src/site/catalog.ts): two chosen courses, one without a price yet. */
+const catalog = {
+  down: false,
+  at: 1,
+  async courses(lang: Lang): Promise<SiteCatalogAnswer | null> {
+    const c = (slug: string, from: { amount: number; currency_code: string } | null) =>
+      ({ slug, title: lang === 'ar' ? `فيزياء ${slug}` : `Physics ${slug}`, summary: `ملخص ${this.at}`, category: 'Science', from });
+    return this.down ? null : { at: this.at, courses: [c('physics-1', { amount: 1500, currency_code: 'EGP' }), c('chem', null)] };
+  },
+};
+
 /* ------------------------------------------------------------------ the server */
 
 const source = new MemorySource();
@@ -54,7 +68,7 @@ const store = new SiteStore(source);
 const html = new HtmlCache(8 * 1024 * 1024);
 const logs: { level: string; msg: string }[] = [];
 const assets: WebAssets = { urls: { css: '/site.css?v=11111111', js: '/site.js?v=22222222' }, dir: null };
-const server = createSiteServer({ store, html, assets, siteKey: KEY, origin: ORIGIN, devStatic: null, log: (level, msg) => logs.push({ level, msg }) });
+const server = createSiteServer({ store, html, catalog, assets, siteKey: KEY, origin: ORIGIN, devStatic: null, log: (level, msg) => logs.push({ level, msg }) });
 let port = 0;
 
 interface Res { status: number; headers: IncomingHttpHeaders; body: string }
@@ -155,6 +169,10 @@ describe('the site server routes', () => {
     expect(sm.headers['content-type']).toBe('application/xml; charset=utf-8');
     expect(sm.body).toContain(`<loc>${ORIGIN}/contact</loc>`);
     expect(sm.body).not.toContain('/404');
+    // every chosen course, in both languages; the CMS course page is not an entry of its own
+    expect(sm.body).toContain(`<loc>${ORIGIN}/courses/physics-1</loc><xhtml:link`);
+    expect(sm.body).toContain(`<loc>${ORIGIN}/en/courses/chem</loc>`);
+    expect(sm.body.split(`<loc>${ORIGIN}/courses/physics-1</loc>`)).toHaveLength(2);
     expect((await call('/.well-known/security.txt')).body).toContain(`Contact: ${ORIGIN}/contact`);
   });
 
@@ -167,6 +185,62 @@ describe('the site server routes', () => {
     expect(r.headers['cache-control']).toBe('no-store');
     expect(r.headers['x-robots-tag']).toBe('noindex');
     expect(logs.some((x) => x.msg === 'site_render_failed')).toBe(true);
+  });
+});
+
+describe('course pages /courses/<slug>', () => {
+  it('a chosen course: its header (the only h1: title, "from" price, sign in to subscribe), JSON-LD Course + Offer, the CMS page\'s sections under it', async () => {
+    const r = await call('/courses/physics-1');
+    expect(r.status).toBe(200);
+    expect(r.headers['cache-control']).toBe('public, max-age=0, must-revalidate');
+    expect(r.body).toContain(`<link rel="canonical" href="${ORIGIN}/courses/physics-1">`);
+    expect(r.body.match(/<h1[\s>]/g)).toHaveLength(1);
+    expect(r.body).toContain('<h1 id="page-title">فيزياء physics-<bdi dir="ltr">1</bdi></h1>');
+    expect(r.body).toContain('ملخص <bdi dir="ltr">1</bdi>');
+    expect(r.body).toContain('class="course-price">يبدأ من');
+    expect(r.body).toContain('href="/learn/login"');
+    expect(r.body).toContain('data-section-id'); // the CMS course page's hero, under the header
+    expect(r.body).toContain('"@type":"Course"');
+    expect(r.body).toContain('"offers":{"@type":"Offer","category":"Subscription","price":"1500.00","priceCurrency":"EGP"');
+    const en = await call('/en/courses/physics-1');
+    expect(en.body).toMatch(/<html lang="en" dir="ltr"[\s\S]*<h1 id="page-title">Physics physics-<bdi dir="ltr">1<\/bdi><\/h1>[\s\S]*class="course-price">From /);
+    expect(en.body).toContain('href="/learn/login"');
+  });
+
+  it('without a CMS page or a price: the header alone, no Offer', async () => {
+    const r = await call('/courses/chem');
+    expect(r.status).toBe(200);
+    expect(r.body).not.toContain('data-section-id');
+    expect(r.body).toContain('تظهر الأسعار بعد تسجيل الدخول');
+    expect(r.body).toContain('"@type":"Course"');
+    expect(r.body).not.toContain('"Offer"');
+  });
+
+  it('a course that is not chosen (or published) is a 404, never cached', async () => {
+    for (const p of ['/courses/nope', '/en/courses/nope', '/courses/physics-1/x', '/courses']) {
+      const r = await call(p);
+      expect(r.status, p).toBe(404);
+      expect(r.headers['cache-control'], p).toBe('no-store');
+    }
+  });
+
+  it('a new catalog answer renders anew; without any catalog the page is a 503, the sitemap still lists the pages', async () => {
+    catalog.at = 2;
+    expect((await call('/courses/physics-1')).body).toContain('ملخص <bdi dir="ltr">2</bdi>');
+    catalog.down = true;
+    try {
+      const r = await call('/courses/physics-1');
+      expect(r.status).toBe(503);
+      expect(r.headers['retry-after']).toBe('30');
+      expect(r.headers['cache-control']).toBe('no-store');
+      await store.reload(); // the 500 test above broke a page of the snapshot
+      const sm = await call('/sitemap.xml');
+      expect(sm.status).toBe(200);
+      expect(sm.body).toContain(`<loc>${ORIGIN}/contact</loc>`);
+      expect(sm.body).not.toContain('/courses/');
+    } finally {
+      catalog.down = false;
+    }
   });
 });
 
@@ -235,7 +309,7 @@ describe('the purge endpoint /__site/*', () => {
   });
 
   it('without a site key (EXAM_SECRET_KEY unset) the purge is refused', async () => {
-    const keyless = createSiteServer({ store, html, assets, siteKey: null, origin: ORIGIN, log: () => undefined });
+    const keyless = createSiteServer({ store, html, catalog, assets, siteKey: null, origin: ORIGIN, log: () => undefined });
     await new Promise<void>((r) => keyless.listen(0, '127.0.0.1', () => r()));
     const at = port;
     port = (keyless.address() as AddressInfo).port;
@@ -250,7 +324,7 @@ describe('the purge endpoint /__site/*', () => {
 
 describe('the development origin', () => {
   it('comes from a well-formed Host header only', async () => {
-    const dev = createSiteServer({ store, html: new HtmlCache(1024 * 1024), assets, siteKey: null, origin: null, log: () => undefined });
+    const dev = createSiteServer({ store, html: new HtmlCache(1024 * 1024), catalog, assets, siteKey: null, origin: null, log: () => undefined });
     await new Promise<void>((r) => dev.listen(0, '127.0.0.1', () => r()));
     const at = port;
     port = (dev.address() as AddressInfo).port;
@@ -305,10 +379,10 @@ describe('pieces behind the server', () => {
     d.pages.push({ ...d.pages[0]!, id: 99, kind: 'pricing' });
     d.media.push({ id: 5, mime: 'image/svg+xml', width: 1, height: 1, variants: [], ogVariant: null, alt: null, focal: null });
     const s = buildSnapshot(d);
-    expect(s.pages.map((p) => p.id)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(s.pages.map((p) => p.id)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(s.media.size).toBe(0);
     expect(s.system404?.slug).toBe('404');
-    expect([...s.pagesByPath.keys()].sort()).toEqual(['/', '/about', '/broken', '/contact', '/p/spring']);
+    expect([...s.pagesByPath.keys()].sort()).toEqual(['/', '/about', '/broken', '/contact', '/courses/physics-1', '/p/spring']);
   });
 
   it('snapshot: a published global of the wrong shape is reshaped, never a failure of every page', () => {
@@ -355,7 +429,7 @@ describe('pieces behind the server', () => {
 
   it('env: needs no Odoo or Moodle key; defaults the port and cache; https in production; a bad secret refused', () => {
     const e = parseSiteEnv({ DATABASE_URL: 'postgres://x@db/exam' });
-    expect(e).toMatchObject({ SITE_PORT: 3101, BIND: '127.0.0.1', SITE_CACHE_MB: 64 });
+    expect(e).toMatchObject({ SITE_PORT: 3101, PORT: 3100, BIND: '127.0.0.1', SITE_CACHE_MB: 64 });
     expect([e.EXAM_SECRET_KEY, e.SITE_DATABASE_URL]).toEqual([undefined, undefined]);
     expect(parseSiteEnv({ DATABASE_URL: 'postgres://x@db/exam', SITE_DATABASE_URL: '', EXAM_SECRET_KEY: '' }).EXAM_SECRET_KEY).toBeUndefined();
     expect(() => parseSiteEnv({ DATABASE_URL: 'postgres://x@db/exam', EXAM_SECRET_KEY: 'c2hvcnQ=' })).toThrow();

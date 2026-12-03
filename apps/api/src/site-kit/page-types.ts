@@ -10,5 +10,5 @@ export { SITE_PAGE_TYPES, isSitePageType, type SitePageType } from '@exam/shared
 
 /** The page type of a CMS page kind. */
 export const PAGE_KIND_TYPES: Readonly<Record<CmsPageKind, SitePageType>> = {
-  home: 'home', about: 'about', contact: 'contact', landing: 'landing', standard: 'page', system_404: 'not-found', system_500: 'error',
+  home: 'home', about: 'about', contact: 'contact', landing: 'landing', standard: 'page', course: 'course', system_404: 'not-found', system_500: 'error',
 };

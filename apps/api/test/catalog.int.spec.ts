@@ -1,7 +1,8 @@
 /**
  * The course offer over HTTP (03 D4) against a fake Odoo and the local Postgres: only courses an admin chose AND
  * published AND Odoo still sells reach the public catalog; the admin routes need an admin, refuse the public origin,
- * refuse a course Odoo does not sell, keep slugs unique, reorder only the whole set, and are audited.
+ * refuse a course Odoo does not sell, keep slugs unique, reorder only the whole set, and are audited. A CMS course page
+ * previews under its course's header (title, price from Odoo).
  * Skipped when the database is not running.
  */
 import { createServer, type Server } from 'node:http';
@@ -169,5 +170,26 @@ describe('course offer', () => {
     clock += 24 * 3_600_000;
     expect((await browser(PUBLIC).get('/api/catalog')).json.code).toBe('upstream_unavailable');
     odooUp = true;
+  });
+
+  it('previews a CMS course page under its course\'s header; one whose course is not on the site as a plain page', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = await admin();
+    clock += 61_000;
+    expect((await b.put(`/api/admin/courses/${B}`, choice('b', true))).status).toBe(200);
+    const preview = async (pageSlug: string) => {
+      const page = await b.post('/api/admin/cms/pages', { slug: pageSlug, kind: 'course', title: { ar: 'صفحة', en: 'Page' } });
+      const tok = await b.post(`/api/admin/cms/pages/${page.json['id']}/preview-token`, {});
+      const r = await fetch(`${base}${tok.json['url']}`);
+      expect(r.status).toBe(200);
+      return r.text();
+    };
+    const html = await preview(`courses/${slug('b')}`);
+    expect(html).toContain('<h1 id="page-title">Chemistry</h1>');
+    expect(html).toContain('class="course-price">يبدأ من');
+    expect(html).toContain('"@type":"Offer"');
+    expect(await preview(`courses/gone-${A}`)).not.toContain('course-hero');
+    expect((await b.post('/api/admin/cms/pages', { slug: `courses/${slug('b')}/x`, kind: 'course', title: { ar: 'س', en: 'x' } })).json.code).toBe('cms_slug_invalid');
+    await b.del(`/api/admin/courses/${B}`);
   });
 });
