@@ -40,7 +40,7 @@ export const SITE_CONFIG_SCRIPT_ID = 'ecms-site';
  * (site-kit page-types.ts: `standard` → `page`, `system_404` → `not-found`, `system_500` → `error`). A new type is added
  * here only.
  */
-export const SITE_PAGE_TYPES = ['home', 'about', 'contact', 'landing', 'page', 'not-found', 'error'] as const;
+export const SITE_PAGE_TYPES = ['home', 'about', 'contact', 'landing', 'page', 'course', 'not-found', 'error'] as const;
 export type SitePageType = (typeof SITE_PAGE_TYPES)[number];
 
 const PAGE_TYPE_SET: ReadonlySet<string> = new Set(SITE_PAGE_TYPES);

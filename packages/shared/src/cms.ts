@@ -20,7 +20,7 @@ import type { SiteSeo } from './site/seo.js';
 /* ------------------------------------------------------------------ pages */
 
 /** exam.tadreb.live's page kinds (03 D10). */
-export const CMS_PAGE_KINDS = ['home', 'about', 'contact', 'landing', 'standard', 'system_404', 'system_500'] as const;
+export const CMS_PAGE_KINDS = ['home', 'about', 'contact', 'landing', 'standard', 'course', 'system_404', 'system_500'] as const;
 export type CmsPageKind = (typeof CMS_PAGE_KINDS)[number];
 
 /** `cms_pages.status` / `cms_posts.status`. */
