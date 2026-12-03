@@ -21,6 +21,8 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+# FILES_DIR (uploaded images, 03 D10)
+ReadWritePaths=/var/lib/exam
 
 [Install]
 WantedBy=multi-user.target
