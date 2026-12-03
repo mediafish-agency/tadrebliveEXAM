@@ -34,7 +34,7 @@ This checkout lives on an NTFS drive, and `node_modules` must not. Do as ECMS Pr
 | Tests (the integration tests need the local database) | `npm test` |
 | One test file | `npx vitest run apps/api/test/odoo-client.spec.ts` |
 | New migration after a schema change | `npm run db:generate` |
-| Run the API | `cp deploy/api.env.example apps/api/.env`, fill in staging values, then `npm run build && npm run migrate && npm start -w @exam/api` |
+| Run the API | `cp deploy/api.env.example apps/api/.env`, fill in staging values, then `npm run build && npm run migrate && npm start -w @exam/api`. On this workstation, take Odoo from the app's own config instead of copying its keys: `ODOO_APP_CONFIG=<app>/moodleapp/moodle.config.json` and `ODOO_ENV=test` (the app's test Odoo, `localodoo.tadreb.live` = this workstation's Odoo on port 8018) |
 | Release / deploy | `npm run release`, then `DEPLOY_HOST=<user@app-vps> npm run deploy` (or `-- --rollback`) |
 
 ## Rules that hold in this repo
