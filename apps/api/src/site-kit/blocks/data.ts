@@ -1,12 +1,14 @@
-// Copied from ECMS Pro apps/api/src/site-kit/blocks/data.ts (commit 22554e87), changed: the faq block only (no blog-latest, help-search).
+// Copied from ECMS Pro apps/api/src/site-kit/blocks/data.ts (commit 22554e87), changed: the faq block (no blog-latest, help-search), and exam's courses block.
 /**
  * `faq`: `<details>` / `<summary>`, the first open, Markdown answers, FAQPage JSON-LD.
+ * `courses`: the chosen courses as cards (site-kit/course.ts courseCard), from the render input's catalog.
  */
 import { html } from '../html.js';
 import { t, tl } from '../i18n.js';
 import { numText } from '../num.js';
 import { markdown } from '../richtext.js';
-import { inlineLink, sectionOpen, titleId } from '../context.js';
+import { inlineLink, sectionHead, sectionOpen, titleId } from '../context.js';
+import { courseCard } from '../course.js';
 import { faqJsonLd } from '../jsonld.js';
 import { mediaSizeOf } from './media.js';
 import type { BlockRenderer } from './types.js';
@@ -24,4 +26,15 @@ export const renderFaq: BlockRenderer<'faq'> = ({ s, ctx, band, variant }) => {
   return html`${open}<div class="wrap${variant === 'two-columns' ? ' faq-grid' : ' faq-stack'}">${head}<div class="faq">${list}</div></div></section>`;
 };
 
-/** Published posts of `kind` offered in `lang` (newest first), optionally with a tag. */
+export const renderCourses: BlockRenderer<'courses'> = ({ s, ctx, band }) => {
+  const d = s.data;
+  const { lang, courses } = ctx;
+  // live, no course to show (none published, or no catalog) leaves the section out; the preview keeps it selectable
+  if (!courses.length && !ctx.preview) return html``;
+  const title = tl(d.title, lang);
+  const body = courses.length
+    ? html`<div class="groups">${courses.map((c) => courseCard(ctx, c, !!title))}</div>`
+    : html`<p class="section-empty">${t('noCourses', lang)}</p>`;
+  const open = sectionOpen(s.id, s.anchor, { band, labelledBy: title ? titleId(s.id) : null, label: title ? null : t('courses', lang), spacing: s.design?.spacing });
+  return html`${open}<div class="wrap">${sectionHead(s.id, title, numText(tl(d.subtitle, lang)))}${body}</div></section>`;
+};

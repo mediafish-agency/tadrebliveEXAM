@@ -1,10 +1,10 @@
-// Copied from ECMS Pro apps/api/test/site/fixtures.ts (commit 22554e87), changed: exam's blocks and texts (no plans, settings, posts, mocks or visuals).
+// Copied from ECMS Pro apps/api/test/site/fixtures.ts (commit 22554e87), changed: exam's blocks and texts (no plans, settings, posts, mocks or visuals); the catalog of the courses block.
 /**
  * Test data of the site specs: the render inputs (globals, media) and a «showcase» page holding EVERY page block in
  * EVERY layout. Built through the shared schema (parsePageDoc), exactly as the CMS stores a page.
  */
 import { PAGE_BLOCK_TYPES, SITE_BLOCKS, emptyPageDoc, newSection, parsePageDoc, type BlockDef, type L, type SitePageDoc, type SiteSection } from '@exam/shared';
-import type { PlatformRenderInput, PreviewRenderInput, SiteGlobalsView, SiteMediaView, SitePageView } from '../../src/site-kit/api.js';
+import type { PlatformRenderInput, PreviewRenderInput, SiteCourseView, SiteGlobalsView, SiteMediaView, SitePageView } from '../../src/site-kit/api.js';
 
 export const l = (ar: string, en: string): L => ({ ar, en });
 const link = (ar: string, en: string, href: string) => ({ label: l(ar, en), href });
@@ -94,6 +94,8 @@ function dataOf(type: string, variant: string): Record<string, unknown> {
       title: H('الأسئلة الشائعة', 'Frequently asked questions'), jsonLd: true, more: link('لم تجد إجابتك؟ تواصل معنا', 'Didn’t find your answer? Contact us', '/contact'),
       items: [{ q: H('هل أستخدم حساب التطبيق؟', 'Do I use my app account?'), a: H('نعم، **نفس الحساب**.', 'Yes, **the same account**.') }, { q: H('هل يعمل على الهاتف؟', 'Does it work on a phone?'), a: H('نعم.', 'Yes.') }],
     };
+    case 'courses':
+      return { title: H('اختر الكورس المناسب لك', 'Choose your course'), subtitle: H('كورسات بامتحانات بتوقيت حقيقي', 'Courses with timed exams') };
     default: throw new Error(`no showcase data for ${type}`);
   }
 }
@@ -127,9 +129,15 @@ export function page(doc: SitePageDoc, over: Partial<SitePageView> = {}): SitePa
   return { id: 1, slug: 'home', kind: 'home', title: l('الرئيسية', 'Home'), langs: ['ar', 'en'], doc, legalVersion: null, publishedAt: '2026-10-08T12:00:00.000Z', ...over };
 }
 
+/** The catalog the courses block lists (the BFF's, as site/catalog.ts keeps it): one course without a price line. */
+export const COURSES: SiteCourseView[] = [
+  { slug: 'physics-3', title: 'فيزياء الصف الثالث', summary: 'مراجعة شاملة', category: 'ثانوي', from: { amount: 250, currency_code: 'EGP' } },
+  { slug: 'english', title: 'لغة إنجليزية', summary: '', category: '', from: null },
+];
+
 function base(p: SitePageView, lang: 'ar' | 'en' = 'ar') {
   return {
-    lang, path: lang === 'ar' ? '/' : '/en', origin: ORIGIN, page: p, globals: GLOBALS, media: MEDIA,
+    lang, path: lang === 'ar' ? '/' : '/en', origin: ORIGIN, page: p, globals: GLOBALS, media: MEDIA, courses: COURSES,
     assets: { css: '/site.css?v=12345678', js: '/site.js?v=abcdef01', fonts: { ar: '/media/rubik-arabic-wght-normal-X.woff2' } },
   };
 }

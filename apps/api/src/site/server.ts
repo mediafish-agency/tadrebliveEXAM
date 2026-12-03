@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/src/site/server.ts (commit 22554e87), changed: exam (03 D10): one host, CMS pages only (no blog, help, /signin, redirects, center hosts or rate limits); no page reads the query; course pages from the BFF's catalog.
+// Copied from ECMS Pro apps/api/src/site/server.ts (commit 22554e87), changed: exam (03 D10): one host, CMS pages only (no blog, help, /signin, redirects, center hosts or rate limits); no page reads the query; course pages and the courses block from the BFF's catalog.
 /**
  * The site server's HTTP handler. Plain node:http, no framework:
  *  - GET / HEAD only (405 otherwise); `X-ECMS-Renderer: site` on every response;
@@ -19,13 +19,13 @@ import { robotsTxt, securityTxt, sitemapEntries, sitemapXml } from '../site-kit/
 import { splitLang } from '../site-kit/url.js';
 import type { WebAssets } from './assets.js';
 import { etagMatches, htmlCacheKey, weakEtag, type CachedResponse, type HtmlCache } from './cache.js';
-import type { SiteCatalog } from './catalog.js';
+import type { SiteCatalog, SiteCatalogAnswer } from './catalog.js';
 import type { Snapshot, SiteStore } from './store.js';
 
 export interface SiteServerDeps {
   store: SiteStore;
   html: HtmlCache;
-  /** the chosen courses (/courses/<slug>, the sitemap) */
+  /** the chosen courses (/courses/<slug>, the courses block, the sitemap) */
   catalog: Pick<SiteCatalog, 'courses'>;
   assets: WebAssets;
   /** the X-ECMS-Site-Key the purge must present (null: purge refused) */
@@ -86,8 +86,8 @@ export function createSiteHandler(d: SiteServerDeps): (req: IncomingMessage, res
 
   const base = (snap: Snapshot, origin: string, lang: Lang, path: string) => ({ lang, path, origin, globals: snap.globals, media: snap.media, assets: d.assets.urls });
 
-  const renderPage = (snap: Snapshot, origin: string, page: SitePageView, lang: Lang, path: string): RenderResult => {
-    const r = renderPlatformPage({ ...base(snap, origin, lang, path), page, preview: false, csp: 'site' });
+  const renderPage = (snap: Snapshot, origin: string, page: SitePageView, lang: Lang, path: string, courses?: SiteCatalogAnswer['courses']): RenderResult => {
+    const r = renderPlatformPage({ ...base(snap, origin, lang, path), page, courses, preview: false, csp: 'site' });
     for (const s of r.skipped ?? []) if (s.reason === 'error') d.log('error', 'site_section_failed', { page: page.slug, section: s.id, error: String((s.error as Error)?.message ?? s.error) });
     return r;
   };
@@ -125,7 +125,7 @@ export function createSiteHandler(d: SiteServerDeps): (req: IncomingMessage, res
     const extra = snap.pagesByPath.get(path);
     const page = extra?.kind === 'course' && extra.langs.includes(lang) ? extra : null;
     return answer(req, res, `${htmlCacheKey(origin, lang, rawPath, {}, [], snap.epoch)}|${cat.at}`, () => {
-      const r = renderCoursePage({ ...base(snap, origin, lang, rawPath), course, page, preview: false, csp: 'site' });
+      const r = renderCoursePage({ ...base(snap, origin, lang, rawPath), course, page, courses: cat.courses, preview: false, csp: 'site' });
       for (const s of r.skipped ?? []) if (s.reason === 'error') d.log('error', 'site_section_failed', { page: path, section: s.id, error: String((s.error as Error)?.message ?? s.error) });
       return { status: r.status, headers: r.headers, body: r.html };
     });
@@ -237,8 +237,10 @@ export function createSiteHandler(d: SiteServerDeps): (req: IncomingMessage, res
         const r = notFound(snap, origin, lang, rawPath);
         return write(res, req, 404, { ...r.headers, 'Cache-Control': NO_STORE }, r.html);
       }
-      return answer(req, res, htmlCacheKey(origin, lang, rawPath, {}, [], snap.epoch), () => {
-        const r = renderPage(snap, origin, page, lang, rawPath);
+      // a page that lists the courses renders anew with each catalog answer (and without them while there is none)
+      const cat = page.doc.sections.some((s) => s.type === 'courses') ? await d.catalog.courses(lang) : null;
+      return answer(req, res, `${htmlCacheKey(origin, lang, rawPath, {}, [], snap.epoch)}${cat ? `|${cat.at}` : ''}`, () => {
+        const r = renderPage(snap, origin, page, lang, rawPath, cat?.courses);
         return { status: r.status, headers: r.headers, body: r.html };
       });
     } catch (e) {

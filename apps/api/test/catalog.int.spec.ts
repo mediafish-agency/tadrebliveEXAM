@@ -10,6 +10,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { INestApplication } from '@nestjs/common';
+import { cmsRevTag, emptyPageDoc, newSection } from '@exam/shared';
 import { totpCode } from '../src/admin/totp.js';
 
 type Body = Record<string, unknown> & { code?: string };
@@ -75,10 +76,10 @@ afterAll(async () => {
 /** A browser on `origin`: keeps its cookie, sends the CSRF header and Origin on writes. */
 function browser(origin = ADMIN) {
   let cookie = '';
-  const go = async (method: string, path: string, body?: unknown) => {
+  const go = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const r = await fetch(`${base}${path}`, {
       method,
-      headers: { ...(cookie ? { cookie } : {}), ...(method !== 'GET' ? { 'content-type': 'application/json', 'x-exam': '1', origin } : {}) },
+      headers: { ...(cookie ? { cookie } : {}), ...(method !== 'GET' ? { 'content-type': 'application/json', 'x-exam': '1', origin } : {}), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const set = r.headers.getSetCookie().at(-1);
@@ -86,7 +87,7 @@ function browser(origin = ADMIN) {
     const t = await r.text();
     return { status: r.status, json: (t ? JSON.parse(t) : null) as Body };
   };
-  return { get: (p: string) => go('GET', p), put: (p: string, b: unknown) => go('PUT', p, b), del: (p: string) => go('DELETE', p), post: (p: string, b: unknown) => go('POST', p, b) };
+  return { get: (p: string) => go('GET', p), put: (p: string, b: unknown, h?: Record<string, string>) => go('PUT', p, b, h), del: (p: string) => go('DELETE', p), post: (p: string, b: unknown) => go('POST', p, b) };
 }
 
 async function admin() {
@@ -172,23 +173,28 @@ describe('course offer', () => {
     odooUp = true;
   });
 
-  it('previews a CMS course page under its course\'s header; one whose course is not on the site as a plain page', async (ctx) => {
+  it('previews a CMS course page under its course\'s header (one whose course is not on the site as a plain page), and the courses block with the catalog', async (ctx) => {
     if (!dbUp) return ctx.skip();
     const b = await admin();
     clock += 61_000;
     expect((await b.put(`/api/admin/courses/${B}`, choice('b', true))).status).toBe(200);
-    const preview = async (pageSlug: string) => {
-      const page = await b.post('/api/admin/cms/pages', { slug: pageSlug, kind: 'course', title: { ar: 'صفحة', en: 'Page' } });
-      const tok = await b.post(`/api/admin/cms/pages/${page.json['id']}/preview-token`, {});
+    const create = async (pageSlug: string, kind: string) => (await b.post('/api/admin/cms/pages', { slug: pageSlug, kind, title: { ar: 'صفحة', en: 'Page' } })).json['id'];
+    const preview = async (id: unknown) => {
+      const tok = await b.post(`/api/admin/cms/pages/${id}/preview-token`, {});
       const r = await fetch(`${base}${tok.json['url']}`);
       expect(r.status).toBe(200);
       return r.text();
     };
-    const html = await preview(`courses/${slug('b')}`);
+    const html = await preview(await create(`courses/${slug('b')}`, 'course'));
     expect(html).toContain('<h1 id="page-title">Chemistry</h1>');
     expect(html).toContain('class="course-price">يبدأ من');
     expect(html).toContain('"@type":"Offer"');
-    expect(await preview(`courses/gone-${A}`)).not.toContain('course-hero');
+    expect(await preview(await create(`courses/gone-${A}`, 'course'))).not.toContain('course-hero');
+
+    const list = await create(`list-${A}`, 'standard');
+    const draft = { ...emptyPageDoc(), sections: [newSection('courses', 'courses01')] };
+    expect((await b.put(`/api/admin/cms/pages/${list}/draft`, { draft }, { 'if-match': cmsRevTag(1) })).status).toBe(200);
+    expect(await preview(list)).toContain(`<h3><a href="/courses/${slug('b')}">Chemistry</a></h3>`);
     expect((await b.post('/api/admin/cms/pages', { slug: `courses/${slug('b')}/x`, kind: 'course', title: { ar: 'س', en: 'x' } })).json.code).toBe('cms_slug_invalid');
     await b.del(`/api/admin/courses/${B}`);
   });

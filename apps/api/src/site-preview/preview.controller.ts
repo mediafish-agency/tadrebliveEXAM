@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/src/site-preview/preview.controller.ts (commit 22554e87), changed: exam (03 D10): pages only, under /api/admin/cms behind AdminGuard; the key is always configured; the admin host only (Caddy); a course page previews under its course's header.
+// Copied from ECMS Pro apps/api/src/site-preview/preview.controller.ts (commit 22554e87), changed: exam (03 D10): pages only, under /api/admin/cms behind AdminGuard; the key is always configured; the admin host only (Caddy); a course page previews under its course's header, the courses block with the catalog.
 /**
  * Draft preview (03 D10):
  *   POST /api/admin/cms/pages/:id/preview-token   AdminGuard → CmsPreviewTokenResponse (5 minutes, the editor's iframe)
@@ -19,7 +19,7 @@ import { CMS_ERRORS, cmsError } from '../cms/errors.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { pconn, platformAuditLog } from '../core/request-context.js';
 import { cmsPages } from '../db/schema.js';
-import { renderCoursePage, renderPreviewDocument, type PreviewRenderInput, type RenderResult } from '../site-kit/api.js';
+import { renderCoursePage, renderPreviewDocument } from '../site-kit/api.js';
 import { previewResponseHeaders } from './preview-headers.js';
 import { PreviewService } from './preview.service.js';
 import { mintPreviewToken, previewKey, verifyPreviewToken, type PreviewTokenKind } from './preview-token.js';
@@ -79,14 +79,13 @@ export class PreviewController {
     const wanted = lang === 'en' ? 'en' : lang === 'ar' ? 'ar' : null;
     const input = await this.preview.input(pconn(), claims.id, wanted);
     if (!input) return notFoundPage(res);
-    const out = (input.page.kind === 'course' && await this.coursePreview(input)) || renderPreviewDocument(input);
+    // the courses as the site shows them: for a course page's header and for the courses block (none while Odoo fails)
+    const { page } = input;
+    const needed = page.kind === 'course' || page.doc.sections.some((s) => s.type === 'courses');
+    const courses = needed ? await this.catalog.publicCourses(input.lang).catch(() => []) : [];
+    // a course page whose course is not on the site previews as a plain page
+    const course = page.kind === 'course' ? courses.find((c) => `courses/${c.slug}` === page.slug) : undefined;
+    const out = course ? renderCoursePage({ ...input, course, courses }) : renderPreviewDocument({ ...input, courses });
     res.status(out.status).set(previewResponseHeaders(out.headers)).send(out.html);
-  }
-
-  /** A course page's draft under its course's header, as /courses/<slug> shows it; null (the plain page) while the course is not on the site. */
-  private async coursePreview(input: PreviewRenderInput): Promise<RenderResult | null> {
-    const slug = input.page.slug.replace(/^courses\//, '');
-    const course = await this.catalog.publicCourses(input.lang).then((all) => all.find((c) => c.slug === slug), () => undefined);
-    return course ? renderCoursePage({ ...input, course }) : null;
   }
 }

@@ -82,6 +82,33 @@ describe('blocks', () => {
     }
   });
 
+  it('courses: a card per chosen course linking to its page, with the "from" price; left out live without courses, a note in the preview', () => {
+    const s = newSection('courses', 'courses01');
+    const ar = renderPlatformPage(live(page(docOf([s]))));
+    expect(ar.html.match(/class="group card course-card"/g)).toHaveLength(2);
+    expect(ar.html).toContain('<h3><a href="/courses/physics-3">فيزياء الصف الثالث</a></h3>');
+    expect(ar.html).toContain('class="course-price">يبدأ من');
+    expect(ar.html).toContain('تظهر الأسعار بعد تسجيل الدخول'); // the course without a price line
+    expect(ar.html).not.toContain('<p></p>'); // no subtitle: no empty lead
+    expect(renderPlatformPage(live(page(docOf([s])), { lang: 'en', path: '/en' })).html).toContain('<h3><a href="/en/courses/physics-3">');
+    const untitled = { ...s, data: { ...s.data, title: l('', '') } };
+    expect(renderPlatformPage(live(page(docOf([untitled])))).html).toContain('<h2><a href="/courses/physics-3">'); // no level skipped
+
+    const none = renderPlatformPage(live(page(docOf([s])), { courses: [] }));
+    expect(none.html).not.toContain('data-section-id="courses01"');
+    expect(none.skipped ?? []).toEqual([]);
+    const note = renderPreviewDocument(draft(page(docOf([s])), { courses: [] })).html;
+    expect(note).toContain('data-section-id="courses01"');
+    expect(note).toContain('لا توجد كورسات منشورة بعد');
+
+    // the section left out does not break the white / paper alternation of the others
+    const grid = (id: string) => newSection('feature-grid', id);
+    const r = renderPlatformPage(live(page(docOf([grid('gridone1'), s, grid('gridtwo2')])), { courses: [] })).html;
+    const bandOf = (id: string) => new RegExp(`class="band band-(\\w+)[^"]*" data-section-id="${id}"`).exec(r)?.[1];
+    expect(bandOf('gridone1')).toBeDefined();
+    expect(bandOf('gridtwo2')).not.toBe(bandOf('gridone1'));
+  });
+
   it('a section the catalog no longer accepts, or one hidden in the language, is left out live and flagged in the preview', () => {
     const doc = showcaseDocs()[0]!;
     const hidden = { ...doc.sections[1]!, hidden: { ar: true, en: false } } as SiteSection;
