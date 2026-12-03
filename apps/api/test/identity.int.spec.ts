@@ -113,7 +113,7 @@ function browser() {
     const set = r.headers.getSetCookie().at(-1)?.split(';')[0];
     if (set !== undefined) cookie = set.endsWith('=') ? '' : set;
     const text = await r.text();
-    return { status: r.status, text, json: (text ? JSON.parse(text) : null) as Body & { code?: string; details?: Body } };
+    return { status: r.status, text, cache: r.headers.get('cache-control'), json: (text ? JSON.parse(text) : null) as Body & { code?: string; details?: Body } };
   };
   return { get: (p: string) => go('GET', p), post: (p: string, b: unknown = {}, csrf = true) => go('POST', p, b, csrf) };
 }
@@ -177,12 +177,35 @@ describe('registration', () => {
   it('answers flow_expired without a registration session, and maps an Odoo conflict without its text', async (ctx) => {
     if (!dbUp) return ctx.skip();
     expect((await browser().post('/api/register/step/password_setup', { password: 'x' })).status).toBe(410);
+    // never stored: a cached 410 would hide the registration started after it (a reload resumed nothing)
+    expect(await browser().get('/api/register').then((r) => [r.status, r.cache])).toEqual([410, 'no-store']);
     const b = browser();
     await b.post('/api/register/start', {});
     answer.registration_save_step = () => ({ code: 409, status: 'error', message: 'This phone number is already registered in this app.' });
     const r = await b.post('/api/register/signup', SIGNUP);
     expect([r.status, r.json.code]).toEqual([409, 'conflict']);
     expect(r.text).not.toContain('already registered');
+  });
+
+  it('lists the parent relations in the page language, only the options', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    answer.get_relation_options = () => ok({ options: [{ id: 1, code: 'father', name: 'الأب' }], internal: 'x' });
+    const r = await browser().get('/api/lookups/relations?lang=ar');
+    expect(r.json).toEqual({ options: [{ id: 1, code: 'father', name: 'الأب' }] });
+    expect(last('get_relation_options')?.['lang']).toBe('ar_EG');
+  });
+
+  it('loads the education cascade one level at a time, refusing an unknown level or a stray key', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    answer.get_education_children = (d) => ok({ type: d['type'], items: [{ code: '7', name: 'Secondary' }] });
+    const b = browser();
+    expect((await b.get('/api/lookups/education/children?type=stages&system_code=3&language_code=ar&lang=en')).json).toEqual({ type: 'stages', items: [{ code: '7', name: 'Secondary' }] });
+    expect(last('get_education_children')).toMatchObject({ type: 'stages', system_code: '3', language_code: 'ar', lang: 'en_US' });
+    expect((await b.get('/api/lookups/education/children?type=grades&stage_code=7')).status).toBe(200);
+    expect(last('get_education_children')).toMatchObject({ type: 'grades', stage_code: '7' });
+    for (const q of ['type=classes&stage_code=7', 'type=grades&stage_code=x', 'type=grades&stage_code=7&moodle_user_id=1']) {
+      expect((await b.get(`/api/lookups/education/children?${q}`)).status, q).toBe(422);
+    }
   });
 });
 
