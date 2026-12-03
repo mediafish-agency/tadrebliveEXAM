@@ -1,0 +1,197 @@
+// Copied from ECMS Pro apps/web/src/site/_pages.scss (commit 22554e87), changed: no pricing, forms, consent, blog or help; the two mock-screen rules exam's frames need.
+// The rest of the public site (ECMS Pro docs/DESIGN.md §9): the page-level rules of the M1.1 mocks and everything the
+// catalog needs beyond them: the other block layouts, rich text, the system pages, the preview's flagged sections.
+// Same tokens and rules as _signal-pro.scss: logical properties only, red only for the primary CTA and the chevron.
+
+[hidden] { display: none !important; }
+.sprite { position: absolute; inline-size: 0; block-size: 0; overflow: hidden; }
+// the tadreb.live wordmark (the app's own file; the mock inlined it)
+.tl-logo { display: inline-block; flex: none; aspect-ratio: 739 / 138; block-size: 18px; background: url('/brand/tadreb-live.png') center / contain no-repeat; }
+
+// ---------------------------------------------------------------- bands
+.band-loose { padding-block: clamp(80px, 58px + 6vw, 160px); }
+.page-hero + .pricing-band { padding-block-start: 0; }   // the plan cards close the page hero on its paper (the mock)
+
+// ---------------------------------------------------------------- page hero (inner pages; /pricing in the mock)
+.page-hero { background: var(--sp-paper); padding-block: clamp(48px, 6vw, 88px) var(--sp-7); text-align: center; }
+.page-hero .wrap { display: grid; justify-items: center; gap: var(--sp-5); }
+.page-hero h1 { font-size: var(--sp-fs-page); max-inline-size: 15em; }
+.page-hero .wrap > p { font-size: var(--sp-fs-lead); color: var(--sp-text-2); max-inline-size: 38em; }
+.page-hero .hero-cta { justify-content: center; }
+.page-hero .hero-assure { justify-content: center; }
+.page-hero-img { margin-block-start: var(--sp-6); border-radius: var(--sp-r-xl); box-shadow: var(--sp-elev-2); inline-size: 100%; block-size: auto; }
+
+// hero additions: an eyebrow line, a hero without a picture, a second hero (h2), an uploaded picture, a single screen
+.hero-eyebrow { font-size: var(--sp-fs-small); font-weight: 600; color: var(--sp-text-2); }
+.hero-solo { grid-template-columns: minmax(0, 1fr); max-inline-size: calc(820px + 2 * var(--sp-gutter)); }
+.hero-solo .flow { grid-column: auto; }
+.hero .hero-h { font-size: var(--sp-fs-hero); line-height: 1.2; }
+.hero-img { inline-size: 100%; block-size: auto; border-radius: var(--sp-r-xl); box-shadow: var(--sp-elev-device); }
+.hero-grid > .mock-fig { inline-size: 100%; }
+
+// ---------------------------------------------------------------- mock figures (the frames site-kit composes)
+.frame { container-type: inline-size; }
+.mock-fig { position: relative; }
+// the drawing's wrapper (.mock-art, aria-hidden) spans the figure, so a device sized in % resolves against the figure
+.mock-art { inline-size: 100%; }
+.mock-fig.is-phone .mock-art { display: flex; justify-content: center; }
+.mock-fig.is-phone .device-phone { inline-size: min(320px, 82%); }
+.mock-fig.is-paper .paper-receipt { inline-size: min(70%, 300px); margin-inline: auto; }
+.screen-bare { border-radius: var(--sp-r-l); box-shadow: var(--sp-elev-2); }
+.mock-caption { margin-block-start: var(--sp-4); text-align: center; font-size: var(--sp-fs-small); color: var(--sp-text-2); }
+.band-ink .mock-caption { color: var(--sp-on-ink-2); }
+.mock-block { display: grid; gap: var(--sp-5); }
+.mock-block .mock-fig { max-inline-size: 980px; inline-size: 100%; margin-inline: auto; }
+
+// bento: a tile without a drawing shows its icon; a mock screen inside a tile
+.tile-icon { display: grid; place-items: center; inline-size: 56px; block-size: 56px; border-radius: var(--sp-r-l); background: var(--sp-surface-2); color: var(--sp-charcoal); }
+.tile-icon svg { inline-size: 28px; block-size: 28px; }
+.tile .frame.screen-art { box-shadow: none; overflow: visible; }
+.band-ink .tile { background: var(--sp-ink-raised); color: var(--sp-on-ink); box-shadow: 0 0 0 1px var(--sp-ink-line); }
+.band-ink .tile p { color: var(--sp-on-ink-2); }
+
+// ---------------------------------------------------------------- feature rows (alternate / stacked)
+.rows { display: grid; gap: clamp(48px, 6vw, 96px); }
+.row { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(32px, 5vw, 80px); align-items: center; }
+.rows-alternate .row:nth-child(even) > .row-copy { order: 2; }
+// a row with a framed screen gives it the tour's share (3.6 / 8.4), so its labels stay ≥ 6px down to the one-column layout
+@media (min-width: 961px) { .rows-alternate > .row:has(> .mock-fig) { grid-template-columns: minmax(0, 3.6fr) minmax(0, 8.4fr); } }
+.rows-stacked .row, .row-solo { grid-template-columns: minmax(0, 1fr); }
+.row-copy { display: grid; gap: var(--sp-4); align-content: center; }
+.row-copy :is(h2, h3) { font-size: var(--sp-fs-title); }
+.row-copy > p { color: var(--sp-text-2); font-size: var(--sp-fs-lead); max-inline-size: 64ch; }   /* running text ≤ 64ch (§9.2) */
+.row-copy .checks { max-inline-size: 64ch; }
+.row-img img { inline-size: 100%; block-size: auto; border-radius: var(--sp-r-xl); box-shadow: var(--sp-elev-2); }
+@media (max-width: 960px) {
+  .row { grid-template-columns: minmax(0, 1fr); }
+  .rows-alternate .row:nth-child(even) > .row-copy { order: 0; }
+}
+
+// ---------------------------------------------------------------- feature grid («كل شيء مشمول» on /pricing)
+.groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-7) var(--sp-6); }
+.groups.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.groups.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.group :is(h2, h3) { display: flex; align-items: center; gap: 10px; font-size: var(--sp-fs-heading); margin-block-end: var(--sp-4); }
+.group :is(h2, h3) .ico { display: grid; place-items: center; inline-size: 40px; block-size: 40px; border-radius: var(--sp-r-m); background: var(--sp-surface-2); color: var(--sp-charcoal); flex: none; }
+.group :is(h2, h3) .ico svg { inline-size: 20px; block-size: 20px; }
+.group > p { color: var(--sp-text-2); margin-block-end: var(--sp-3); }
+.group .checks { font-size: 16px; color: var(--sp-text-2); gap: var(--sp-2); }
+.group .group-link { margin-block-start: var(--sp-3); }
+.group.card { padding: var(--sp-6); border-radius: var(--sp-r-l); background: var(--sp-surface); box-shadow: var(--sp-elev-1); }
+.band-white .group.card { background: var(--sp-paper); box-shadow: none; }
+.band-ink .group :is(h2, h3) .ico { background: var(--sp-ink-raised); color: var(--sp-on-ink); }
+.band-ink .group > p, .band-ink .group .checks { color: var(--sp-on-ink-2); }
+@media (max-width: 960px) { .groups, .groups.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .groups, .groups.cols-2, .groups.cols-4 { grid-template-columns: minmax(0, 1fr); } }
+
+// ---------------------------------------------------------------- steps: any count; the trial timeline (a real sequence)
+.steps { grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); }
+.steps.is-column { grid-template-columns: minmax(0, 1fr); max-inline-size: 760px; }
+.otp.received .ok { display: flex; gap: 8px; align-items: center; color: var(--sp-ok); font-weight: 600; }
+.otp.received .ok svg { inline-size: 20px; block-size: 20px; }
+
+.timeline { display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); gap: var(--sp-4); padding: 0; list-style: none; position: relative; }
+.timeline li { position: relative; display: grid; gap: var(--sp-2); align-content: start; padding-block-start: 36px; }
+.timeline li::before { content: ''; position: absolute; inset-block-start: 9px; inset-inline: 0 calc(-1 * var(--sp-4)); block-size: 2px; background: var(--sp-line-strong); }
+.timeline li:last-child::before { inset-inline-end: 0; }
+.timeline li::after { content: ''; position: absolute; inset-block-start: 3px; inset-inline-start: 0; inline-size: 14px; block-size: 14px; border-radius: 50%; background: var(--sp-paper); box-shadow: inset 0 0 0 3px var(--sp-ink); }
+.band-white .timeline li::after { background: var(--sp-surface); }
+.timeline li.ok::after { box-shadow: inset 0 0 0 7px var(--sp-ok); }
+.timeline .when { font-size: var(--sp-fs-caption); font-weight: 600; color: var(--sp-text-3); }
+.timeline :is(h2, h3) { font-size: var(--sp-fs-heading); }
+.timeline p { font-size: 15.5px; line-height: 1.7; color: var(--sp-text-2); }
+@mixin timeline-column {
+  grid-template-columns: minmax(0, 1fr); gap: 0;
+  li { padding-block: 0 var(--sp-5); padding-inline-start: 32px; }
+  li::before { inset-block: 18px 0; inset-inline: 6px auto; inline-size: 2px; block-size: auto; }
+  li:last-child::before { display: none; }
+}
+.timeline.is-column { @include timeline-column; max-inline-size: 760px; }
+@media (max-width: 960px) {
+  .steps { grid-template-columns: minmax(0, 1fr); gap: var(--sp-7); }
+  .timeline { @include timeline-column; }
+}
+
+// ---------------------------------------------------------------- stats (numbers), testimonials, logos
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--sp-6); padding: 0; list-style: none; text-align: center; }
+.stat { display: grid; gap: var(--sp-1); }
+.stat-value { font-size: clamp(36px, 28px + 2vw, 56px); font-weight: 600; line-height: 1.15; }
+.stat-value small { font-size: 0.45em; font-weight: 500; margin-inline: 4px; }
+.stat-label { color: var(--sp-text-2); }
+.band-ink .stat-label { color: var(--sp-on-ink-2); }
+.quotes-scroll { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: min(380px, 85%); overflow-x: auto; scroll-snap-type: x mandatory; padding-block: 4px 16px; }
+.quotes-scroll > .quote { scroll-snap-align: start; }
+.quote figcaption .av-img { inline-size: 44px; block-size: 44px; border-radius: 50%; object-fit: cover; flex: none; }
+.logos { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--sp-5) var(--sp-7); padding: 0; list-style: none; }
+.logos a { display: inline-flex; min-block-size: 44px; align-items: center; }
+.logo-img { block-size: 40px; inline-size: auto; filter: grayscale(1); opacity: 0.8; }
+
+// ---------------------------------------------------------------- CTA band on paper («فاتح»)
+.cta-band.cta-light { background: var(--sp-paper); color: var(--sp-ink); }
+.cta-band.cta-light p, .cta-band.cta-light .wa-line { color: var(--sp-text-2); }
+.cta-band.cta-light .giant { background: linear-gradient(160deg, rgba(68, 68, 68, 0.07), rgba(68, 68, 68, 0.025)); }
+.cta-band.cta-light .btn-secondary { background: var(--sp-surface); color: var(--sp-ink); border-color: var(--sp-line-strong); }
+.cta-band.cta-light .link { color: var(--sp-ink); text-decoration-color: var(--sp-line-strong); }
+.cta-band.cta-light :focus-visible { outline-color: var(--sp-focus); }
+
+// ---------------------------------------------------------------- FAQ answers (Markdown)
+.faq .faq-a { padding-block-end: var(--sp-5); color: var(--sp-text-2); max-inline-size: 70ch; }
+.faq .faq-a p { padding-block-end: 0; }
+.faq .faq-a > * + * { margin-block-start: var(--sp-3); }
+.faq-stack .section-head { margin-block-end: var(--sp-6); }
+
+// ---------------------------------------------------------------- rich text (legal, blog, help, the rich-text block)
+.prose { font-size: var(--sp-fs-body); overflow-wrap: break-word; }
+.prose-narrow { inline-size: 100%; max-inline-size: 720px; margin-inline: auto; }   /* fills a grid track too (post-layout), never wider */
+.prose > * + * { margin-block-start: var(--sp-4); }
+.prose h2 { font-size: clamp(24px, 22px + 0.6vw, 30px); margin-block-start: var(--sp-7); }
+.prose h3 { font-size: var(--sp-fs-heading); margin-block-start: var(--sp-6); }
+.prose h4 { font-size: 17px; margin-block-start: var(--sp-5); }
+.prose :is(ul, ol) { padding-inline-start: 1.4em; display: grid; gap: var(--sp-2); }
+.prose li > :is(ul, ol) { margin-block-start: var(--sp-2); }
+.prose blockquote { padding-inline-start: var(--sp-4); border-inline-start: 3px solid var(--sp-line-strong); color: var(--sp-text-2); }
+.prose code { padding: 1px 6px; border-radius: 6px; background: var(--sp-surface-2); font-size: 0.92em; }
+.prose pre { padding: var(--sp-4); border-radius: var(--sp-r-m); background: var(--sp-surface-2); white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; }   /* wraps: no scroll region a keyboard cannot reach */
+.prose pre code { padding: 0; background: none; }
+.prose img { block-size: auto; border-radius: var(--sp-r-m); box-shadow: 0 0 0 1px var(--sp-line); }
+.prose hr { border: 0; border-block-start: 1px solid var(--sp-line); margin-block: var(--sp-6); }
+.callout { padding: var(--sp-4) var(--sp-5); border-radius: var(--sp-r-m); border-inline-start: 4px solid var(--sp-info); background: var(--sp-info-bg); }
+.callout-tip { border-inline-start-color: var(--sp-ok); background: var(--sp-ok-bg); }
+.callout-warning { border-inline-start-color: var(--sp-warn); background: var(--sp-warn-bg); }
+.callout > * + * { margin-block-start: var(--sp-2); }
+.table-wrap { overflow-x: auto; border-radius: var(--sp-r-m); box-shadow: 0 0 0 1px var(--sp-line); }
+.table-wrap table { border-collapse: collapse; inline-size: 100%; font-size: var(--sp-fs-small); }
+.table-wrap :is(th, td) { padding: 10px 14px; text-align: start; vertical-align: top; border-block-start: 1px solid var(--sp-line); }
+.table-wrap thead :is(th, td) { border-block-start: 0; background: var(--sp-surface-2); font-weight: 600; }
+
+// comparison: a real table, the highlighted column tinted, ✓ / ✕ / ~ with a word for screen readers
+.compare table { font-size: var(--sp-fs-body); background: var(--sp-surface); }
+.compare th[scope='row'] { font-weight: 500; }
+.compare .hl { background: var(--sp-surface-2); }
+.compare td svg { inline-size: 20px; block-size: 20px; display: inline-block; vertical-align: -4px; margin-inline-end: 6px; }
+.compare .is-yes svg { color: var(--sp-ok); }
+.compare .is-no svg { color: var(--sp-bad); }
+.compare .is-partial svg { color: var(--sp-warn); }
+
+// image and video (a facade: the self-hosted poster and a play button; site.js swaps in the frame on click)
+.img img { inline-size: 100%; block-size: auto; border-radius: var(--sp-r-l); }
+.img-content { max-inline-size: 760px; margin-inline: auto; }
+.img-full img { border-radius: 0; }
+.img figcaption { margin-block-start: var(--sp-2); text-align: center; font-size: var(--sp-fs-caption); color: var(--sp-text-3); }
+.video { max-inline-size: 960px; margin-inline: auto; }
+.video-facade { position: relative; display: block; aspect-ratio: 16 / 9; border-radius: var(--sp-r-l); overflow: hidden; background: var(--sp-ink); }
+.video-facade img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.video-play { position: absolute; inset: 0; margin: auto; inline-size: 76px; block-size: 76px; border-radius: 50%; display: grid; place-items: center; background: rgba(43, 43, 43, 0.86); color: #fff; transition: transform var(--sp-dur) var(--sp-ease); }
+.video-play svg { inline-size: 32px; block-size: 32px; }
+.video-facade:hover .video-play { transform: scale(1.06); }
+.video iframe { display: block; inline-size: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: var(--sp-r-l); }
+
+// ---------------------------------------------------------------- footer additions, system pages, the preview's flags
+.footer-about .social { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); padding: 0; list-style: none; }
+.system-page { min-block-size: 60vh; display: grid; align-content: center; }
+.system-page .field-hint { max-inline-size: 38em; }
+// the preview marks a section the live site leaves out (invalid data, hidden in this language); it never ships live
+.section-flag { padding-block: var(--sp-5); }
+.flag-note { padding: 10px 14px; border-radius: var(--sp-r-m); border: 1.5px dashed #7a6cc4; background: #f4f2fd; color: #3d3374; font-size: 14px; }
+// the editor's selected section (site.js sets data-ecms-selected only in the preview frame, on the editor's highlight)
+[data-ecms-selected] { outline: 2px solid #7a6cc4; outline-offset: -2px; scroll-margin-block-start: var(--sp-4); }
