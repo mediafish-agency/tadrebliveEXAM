@@ -48,6 +48,10 @@ const EnvSchema = z.object({
   TURNSTILE_SECRET: optionalText,
   /** its public site key: the browser renders the widget with it (GET /api/auth/turnstile) */
   TURNSTILE_SITE_KEY: optionalText,
+  /** the site server's loopback port (03 D10): publishing purges its cache there; unset = nothing is sent (dev, tests) */
+  SITE_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  /** where uploaded images are stored (served by Caddy at /files/*); production: outside the release directory */
+  FILES_DIR: z.string().default('./.data/files'),
 }).superRefine((e, ctx) => {
   if (e.NODE_ENV !== 'production') return;
   for (const key of ['PUBLIC_ORIGIN', 'ADMIN_ORIGIN', 'ODOO_URL', 'MOODLE_URL'] as const) {
