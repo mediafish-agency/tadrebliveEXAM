@@ -204,6 +204,7 @@ describe('login', () => {
   it('gives one error for an unknown identifier and a wrong password, then Turnstile, then a lock', async (ctx) => {
     if (!dbUp) return ctx.skip();
     const b = browser();
+    expect((await b.get('/api/auth/turnstile')).json).toEqual({ site_key: null }); // TURNSTILE_SITE_KEY unset here
     const try1 = (code: number) => {
       answer.resolve_moodle_credentials = () => ({ code, status: 'error', message: code === 404 ? 'no account' : 'wrong password' });
       return b.post('/api/auth/login', { identifier: '+20 100 123 4567', password: 'bad', mode: 'phone', turnstile: 'pass' });

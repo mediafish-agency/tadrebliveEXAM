@@ -8,7 +8,7 @@ import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/com
 import { eq, lt, or } from 'drizzle-orm';
 import type { CookieOptions, Request, Response } from 'express';
 import { env, isProd } from '../config/env.js';
-import { secretBox, sessionAad } from '../core/crypto/secret-box.js';
+import { SecretBoxError, secretBox, sessionAad } from '../core/crypto/secret-box.js';
 import { database } from '../db/db.js';
 import { session, type SessionRow } from '../db/schema.js';
 
@@ -89,7 +89,10 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
     return new ExamSession(row!);
   }
 
-  /** The request's live session, or null (unknown, idle for 12 h, or older than 30 days: such a row is deleted). */
+  /**
+   * The request's live session, or null (unknown, idle for 12 h, older than 30 days, or sealed with a key that is no
+   * longer configured, e.g. after a rotation dropped it: such a row is deleted).
+   */
   async load(req: Request): Promise<ExamSession | null> {
     const sid = readCookie(req);
     if (!sid) return null;
@@ -98,7 +101,7 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
     const [row] = await db.select().from(session).where(eq(session.idHash, idHash));
     if (!row) return null;
     const now = Date.now();
-    if (now - row.lastSeenAt.getTime() > SESSION_IDLE_MS || now - row.createdAt.getTime() > SESSION_MAX_MS) {
+    if (now - row.lastSeenAt.getTime() > SESSION_IDLE_MS || now - row.createdAt.getTime() > SESSION_MAX_MS || !readable(row)) {
       await db.delete(session).where(eq(session.idHash, idHash));
       return null;
     }
@@ -132,6 +135,19 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
       lt(session.createdAt, new Date(now - SESSION_MAX_MS)),
     )).returning({ idHash: session.idHash });
     return gone.length;
+  }
+}
+
+/** Can the current keys open the row's sealed tokens? One that cannot would fail every request it is used on. */
+function readable(row: SessionRow): boolean {
+  try {
+    const s = new ExamSession(row);
+    s.moodleToken();
+    s.deviceToken();
+    return true;
+  } catch (e) {
+    if (e instanceof SecretBoxError) return false;
+    throw e;
   }
 }
 

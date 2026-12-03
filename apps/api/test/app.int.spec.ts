@@ -102,4 +102,17 @@ describe('app over HTTP', () => {
     const { eq } = await import('drizzle-orm');
     expect(await db.database().db.select().from(schema.session).where(eq(schema.session.idHash, sess.hashSessionId(sid)))).toEqual([]);
   });
+
+  it('a session sealed with a key that is no longer configured is ended, not a 500', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const sid = randomBytes(32).toString('base64url');
+    const idHash = sess.hashSessionId(sid);
+    const gone = box.createSecretBox(randomBytes(32).toString('base64')); // e.g. dropped from EXAM_SECRET_KEYS_OLD
+    await db.database().db.insert(schema.session).values({
+      idHash, moodleUserId: 41, lang: 'ar', moodleToken: gone.seal('tok-1', box.sessionAad(idHash, 'moodle_token')),
+    });
+    expect((await fetch(`${base}/api/files/12/q/a.png`, { headers: { cookie: `exam_sid=${sid}` } })).status).toBe(401);
+    const { eq } = await import('drizzle-orm');
+    expect(await db.database().db.select().from(schema.session).where(eq(schema.session.idHash, idHash))).toEqual([]);
+  });
 });
