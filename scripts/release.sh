@@ -8,7 +8,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 rm -rf packages/shared/dist apps/api/dist apps/web/dist apps/web/dist-admin && npm run build
 [[ -f apps/api/dist/main.js && -f apps/api/dist/cli/migrate.js && -f apps/api/dist/site/main.js ]] || { echo "the API build is incomplete"; exit 1; }
 [[ -f apps/web/dist/browser/index.html && -f apps/web/dist/browser/i18n/ar.json && -f apps/web/dist/browser/site.css && -f apps/web/dist/browser/site.js ]] || { echo "the web build is incomplete"; exit 1; }
-[[ -f apps/web/dist-admin/browser/index.html && -f apps/web/dist-admin/browser/i18n/ar.json ]] || { echo "the admin build is incomplete"; exit 1; }
+[[ -f apps/web/dist-admin/browser/index.html && -f apps/web/dist-admin/browser/i18n/ar.json && -f apps/web/dist-admin/browser/site.css && -f apps/web/dist-admin/browser/site.js ]] || { echo "the admin build is incomplete"; exit 1; }
 
 rm -rf .deploy && mkdir -p .deploy/apps/api .deploy/apps/web .deploy/packages/shared
 cp package.json package-lock.json .deploy/

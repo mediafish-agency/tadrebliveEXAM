@@ -1,7 +1,9 @@
 /**
  * The CMS and media routes over HTTP (03 D10) on a throw-away database: only a logged-in admin on the admin origin,
  * If-Match on draft saves, and the request context the copied ECMS services rely on — the admin of the request is
- * the draft's editor, the version's publisher and the audit row's admin (AdminGuard → request-context.ts).
+ * the draft's editor, the version's publisher and the audit row's admin (AdminGuard → request-context.ts). The draft
+ * preview: an admin's token renders the draft at GET /__preview/:token with the sandbox CSP, never cached or indexed;
+ * a bad token or a missing page is the same protected 404 page.
  */
 import { openCmsDb, removeTestFilesDir } from './fixtures.js';
 import type { AddressInfo } from 'node:net';
@@ -9,7 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import type { INestApplication } from '@nestjs/common';
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
-import { cmsRevTag, emptyPageDoc, newSection, type L } from '@exam/shared';
+import { CMS_PREVIEW_TTL, cmsRevTag, emptyPageDoc, newSection, type CmsPreviewTokenResponse, type L } from '@exam/shared';
 import { issueCredentials } from '../../src/admin/accounts.js';
 import { totpCode } from '../../src/admin/totp.js';
 import { adminAudit } from '../../src/db/schema.js';
@@ -99,5 +101,57 @@ describe('CMS over HTTP', () => {
     expect(up).toMatchObject({ status: 201, json: { mime: 'image/png', width: 20, height: 10 } });
     expect((await go('GET', '/api/admin/cms/globals/nav')).json).toMatchObject({ key: 'nav', draftRev: 0 });
     expect((await go('GET', '/api/admin/cms/globals/signup_texts')).json.code).toBe('cms_not_found');
+  });
+});
+
+describe('draft preview over HTTP', () => {
+  it('renders the current draft for an admin\'s token, sandboxed and never cached or indexed; anything else is a protected 404', async (t) => {
+    need(t);
+    expect((await browser()('POST', '/api/admin/cms/pages/1/preview-token')).status).toBe(401);
+    const c = await issueCredentials(`preview-${randomBytes(4).toString('hex')}@exam.test`, 'create');
+    const go = browser();
+    expect((await go('POST', '/api/admin/auth/login', { email: c.email, password: c.password, code: totpCode(c.totpSecret) })).status).toBe(200);
+    const id = (await go('POST', '/api/admin/cms/pages', { slug: 'preview-me', kind: 'standard', title: L('معاينة', 'Preview') })).json['id'] as number;
+    const rich = newSection('rich-text', 'rich01');
+    (rich.data as { body: L }).body = L('<script>alert(1)</script>', 'English text');
+    expect((await go('PUT', `/api/admin/cms/pages/${id}/draft`, { draft: { ...emptyPageDoc(), sections: [rich] } }, { 'if-match': cmsRevTag(1) })).status).toBe(200);
+
+    const tok = await go('POST', `/api/admin/cms/pages/${id}/preview-token`);
+    expect(tok.status).toBe(200);
+    const { token, url, expiresAt } = tok.json as unknown as CmsPreviewTokenResponse;
+    expect(url).toBe(`/__preview/${token}`);
+    expect(Date.parse(expiresAt) - Date.now()).toBeLessThanOrEqual(CMS_PREVIEW_TTL.editorSec * 1000);
+
+    const r = await fetch(`${base}${url}`);
+    const html = await r.text();
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-security-policy')).toBe("sandbox allow-scripts allow-popups; frame-ancestors 'self'");
+    expect(r.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    expect(r.headers.get('x-robots-tag')).toBe('noindex');
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect(r.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(r.headers.get('content-type')).toMatch(/^text\/html/);
+    expect(html).toContain('data-section-id="rich01"');
+    expect(html).toMatch(/<html lang="ar" dir="rtl"/);
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).toContain('href="https://exam.test/preview-me"');
+    expect(await (await fetch(`${base}${url}?lang=en`)).text()).toMatch(/<html lang="en" dir="ltr"[\s\S]*English text/);
+
+    // the share link: 24 hours, and who made it is audited
+    const share = (await go('POST', `/api/admin/cms/pages/${id}/share-link`)).json as unknown as CmsPreviewTokenResponse;
+    expect(Date.parse(share.expiresAt) - Date.now()).toBeGreaterThan((CMS_PREVIEW_TTL.shareSec - 60) * 1000);
+    expect((await fetch(`${base}${share.url}`)).status).toBe(200);
+    await expect.poll(async () => (await cms.db.select().from(adminAudit).where(eq(adminAudit.action, 'cms.page.share_link'))).length).toBe(1);
+
+    expect((await go('POST', '/api/admin/cms/pages/999999/preview-token')).json.code).toBe('cms_not_found');
+    const forged = `${token.slice(0, -2)}${token.endsWith('AA') ? 'BB' : 'AA'}`;
+    for (const path of [`/__preview/${forged}`, '/__preview/not-a-token']) {
+      const bad = await fetch(`${base}${path}`);
+      expect(bad.status, path).toBe(404);
+      expect(bad.headers.get('x-robots-tag')).toBe('noindex');
+      expect(bad.headers.get('cache-control')).toBe('no-store');
+      expect(bad.headers.get('content-security-policy')).toContain('sandbox');
+      expect(await bad.text()).toContain('رابط المعاينة غير صحيح أو انتهت صلاحيته');
+    }
   });
 });
