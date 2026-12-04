@@ -22,7 +22,7 @@ export const ODOO_CALLS = [
   'registration_save_step', 'registration_send_extra_mobile_otp', 'registration_verify_extra_mobile_otp',
   'registration_complete', 'resolve_moodle_credentials', 'finalize_moodle_credentials', 'forgot_password_start',
   'forgot_password_phones', 'forgot_password_send_otp', 'forgot_password_verify_otp', 'forgot_password_reset',
-  'change_password', 'account_phones', 'device_change_send_otp', 'device_change_verify_otp', 'update_profile_image',
+  'change_password', 'account_phones', 'account_add_phone_send_otp', 'account_add_phone_verify', 'device_change_send_otp', 'device_change_verify_otp', 'update_profile_image',
   // registration lookups (APP account-address.ts, account-education-information.ts, parent-account-information.ts)
   'get_countries', 'get_country_states', 'get_education_options', 'get_education_children', 'get_relation_options',
   // catalog
