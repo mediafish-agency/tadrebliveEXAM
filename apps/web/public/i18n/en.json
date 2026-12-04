@@ -66,7 +66,21 @@
     "first_required": "First name is required",
     "last_required": "Last name is required",
     "save_profile": "Save",
-    "profile_saved": "Your details were saved."
+    "profile_saved": "Your details were saved.",
+    "phones": "Phone numbers",
+    "primary": "Primary",
+    "verified": "Verified",
+    "no_phones": "No phone numbers linked to this account.",
+    "add_phone": "Add phone number",
+    "add_phone_hint": "Link a new phone number to your account. You'll need to verify it with a one-time code.",
+    "send_code": "Send verification code",
+    "code_sent_to": "A verification code was sent to",
+    "verify_add": "Verify & add",
+    "change_number": "Change number",
+    "cancel": "Cancel",
+    "phone_added": "The phone number was added.",
+    "phone_yours": "This phone number is already linked to your account.",
+    "phone_taken": "This phone number is already registered on this platform."
   },
   "register": {
     "signup_title": "Create new account",

@@ -9,18 +9,20 @@ import { firstValueFrom } from 'rxjs';
 import { type ApiError, apiError, errorParams } from '../core/api';
 import { Session, type User } from '../core/session';
 import { passwordProblem } from './password';
+import { PhonesCard } from './phones';
 import { ProfileCard } from './profile';
 
-/** The logged-in student: profile (02 I13), change password (I11), logout (I15: this browser only; the app stays signed in). */
+/** The logged-in student: profile (02 I13), phones (I12), change password (I11), logout (I15: this browser only; the app stays signed in). */
 @Component({
   selector: 'exam-account',
-  imports: [FormsModule, ProfileCard, TranslocoPipe, TuiButton, TuiButtonLoading, TuiIcon, TuiInput, TuiLabel, TuiPassword, TuiTextfield],
+  imports: [FormsModule, PhonesCard, ProfileCard, TranslocoPipe, TuiButton, TuiButtonLoading, TuiIcon, TuiInput, TuiLabel, TuiPassword, TuiTextfield],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <main class="exam-page">
       <div class="exam-card">
         <h1>{{ 'account.hello' | transloco: { name: session.user()?.fullname ?? '' } }}</h1>
         <exam-profile (expired)="out()" />
+        <exam-phones (expired)="out()" />
         <form class="pw" (ngSubmit)="change()">
           <h2>{{ 'account.change_password' | transloco }}</h2>
           <tui-textfield>
