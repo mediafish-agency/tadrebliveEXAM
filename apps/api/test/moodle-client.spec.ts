@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { flattenParams, MoodleClient, MoodleError, MoodleTransportError } from '../src/moodle/moodle-client.js';
+import { filesHtml, flattenParams, MoodleClient, MoodleError, MoodleTransportError } from '../src/moodle/moodle-client.js';
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
@@ -34,9 +34,21 @@ describe('MoodleClient', () => {
     expect(await client(() => json({ sitename: 's', userid: 9 }), seen).call('tok', 'core_webservice_get_site_info')).toEqual({ sitename: 's', userid: 9 });
     expect(seen[0]!.url).toBe('https://moodle.test/webservice/rest/server.php?moodlewsrestformat=json&wsfunction=core_webservice_get_site_info');
     expect(new URLSearchParams(seen[0]!.body).get('wstoken')).toBe('tok');
-    const e = await client(() => json({ exception: 'moodle_exception', errorcode: 'invalidtoken', message: 'x' })).call('t', 'mod_quiz_start_attempt').catch((x: unknown) => x);
+    const e = await client(() => json({ exception: 'moodle_exception', errorcode: 'invalidtoken', message: 'x' })).call('t', 'core_course_get_categories').catch((x: unknown) => x);
     expect(e).toBeInstanceOf(MoodleError);
     expect((e as MoodleError).invalidToken).toBe(true);
+  });
+
+  it('REST: the app\'s settings on every call; a PHP Error without errorcode is a MoodleError too', async () => {
+    const seen: { url: string; body: string }[] = [];
+    await client(() => json([]), seen).call('tok', 'core_course_get_categories', { addsubcategories: true }, 'en');
+    await client(() => json([]), seen).call('tok', 'core_course_get_categories');
+    expect(Object.fromEntries(new URLSearchParams(seen[0]!.body))).toEqual({
+      addsubcategories: '1', moodlewssettingfilter: 'true', moodlewssettingfileurl: 'true', moodlewssettinglang: 'en', wstoken: 'tok',
+    });
+    expect(new URLSearchParams(seen[1]!.body).has('moodlewssettinglang')).toBe(false);
+    const e = await client(() => json({ exception: 'Error', message: 'Attempt to assign property on null' })).call('t', 'core_course_get_courses_by_field').catch((x: unknown) => x);
+    expect([e instanceof MoodleError, (e as MoodleError).errorcode]).toEqual([true, 'Error']);
   });
 
   it('upload.php: multipart into the draft area; the draft item id, or MoodleError for a refusal', async () => {
@@ -62,8 +74,17 @@ describe('MoodleClient', () => {
     expect(await up([]).upload('tok', 'me.jpg', bytes, 'image/jpeg').catch((x: unknown) => x)).toBeInstanceOf(MoodleTransportError);
   });
 
-  it('refuses a wsfunction that is not a plain name', async () => {
-    await expect(client(() => json({})).call('t', 'x&wstoken=y')).rejects.toThrow(/bad wsfunction/);
+  it('refuses a wsfunction that is not on the list, before any request', async () => {
+    const seen: { url: string; body: string }[] = [];
+    for (const fn of ['x&wstoken=y', 'mod_quiz_start_attempt', 'core_course_get_categories_x']) {
+      await expect(client(() => json({}), seen).call('t', fn as never)).rejects.toThrow(/not allowed/);
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it('filesHtml puts both pluginfile forms on the files proxy and leaves other URLs', () => {
+    const html = '<p><img src="https://m.test/webservice/pluginfile.php/9/coursecat/description/a.png"> <a href="http://m.test/pluginfile.php/9/x/b.pdf">b</a> <img src="https://cdn.test/c.png"></p>';
+    expect(filesHtml(html)).toBe('<p><img src="/api/files/9/coursecat/description/a.png"> <a href="/api/files/9/x/b.pdf">b</a> <img src="https://cdn.test/c.png"></p>');
   });
 
   it('non-JSON answer is a transport error', async () => {

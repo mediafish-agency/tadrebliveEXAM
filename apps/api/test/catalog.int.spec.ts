@@ -44,6 +44,7 @@ let dbUp = false;
 let clock = Date.now();
 let accounts: typeof import('../src/admin/accounts.js');
 let audited: (action: string) => Promise<number>;
+let catalogService: { now: () => number; offeredIds(): Promise<number[]> };
 
 beforeAll(async () => {
   await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
@@ -62,7 +63,8 @@ beforeAll(async () => {
   const { configureApp } = await import('../src/core/http/app-setup.js');
   const { CatalogService } = await import('../src/catalog/catalog.service.js');
   const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
-  mod.get(CatalogService).now = () => clock;
+  catalogService = mod.get(CatalogService);
+  catalogService.now = () => clock;
   app = configureApp(mod.createNestApplication());
   await app.listen(0, '127.0.0.1');
   base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
@@ -116,6 +118,8 @@ describe('course offer', () => {
     expect((await b.put(`/api/admin/courses/${C}`, choice('c', true))).json.code).toBe('course_not_offered');
     expect((await b.put(`/api/admin/courses/${A}`, choice('a', true, { ar: 'فيزياء', en: '' }))).status).toBe(200);
     expect((await b.put(`/api/admin/courses/${B}`, choice('b', false))).status).toBe(200);
+    // the student area's set (S1): chosen and published, from the database alone
+    expect((await catalogService.offeredIds()).filter((id) => [A, B, C].includes(id))).toEqual([A]);
 
     let shown = mine((await pub.get('/api/catalog?lang=ar')).json['courses'] as { moodle_id: number }[]);
     expect(shown).toEqual([{ moodle_id: A, slug: slug('a'), title: 'فيزياء', summary: 'ملخص', category: 'Science', from: { amount: 250, currency_symbol: 'ج.م', currency_code: 'EGP' } }]);
@@ -134,6 +138,8 @@ describe('course offer', () => {
     offered = offered.filter((c) => c.moodle_id !== A);
     clock += 61_000;
     expect(mine((await pub.get('/api/catalog')).json['courses'] as { moodle_id: number }[]).map((c) => c.moodle_id)).toEqual([B]);
+    // the student area keeps it: its set comes from the database alone (S1)
+    expect((await catalogService.offeredIds()).filter((id) => [A, B, C].includes(id)).sort()).toEqual([A, B].sort());
     const flagged = (await b.get('/api/admin/courses')).json['chosen'] as { moodle_id: number; missing: boolean }[];
     expect(flagged.find((c) => c.moodle_id === A)?.missing).toBe(true);
     expect((await b.put(`/api/admin/courses/${A}`, choice('a', false))).status).toBe(200);
@@ -157,6 +163,10 @@ describe('course offer', () => {
     // no price line: listed without a "from" price
     clock += 61_000;
     expect(mine((await browser(PUBLIC).get('/api/catalog')).json['courses'] as { moodle_id: number }[]).find((c) => c.moodle_id === C)).toMatchObject({ from: null });
+    // hidden in Moodle: off the site (D12)
+    offered = offered.map((c) => (c.moodle_id === C ? { ...c, visible: false } : c));
+    clock += 61_000;
+    expect(mine((await browser(PUBLIC).get('/api/catalog')).json['courses'] as { moodle_id: number }[]).find((c) => c.moodle_id === C)).toBeUndefined();
     await b.del(`/api/admin/courses/${B}`);
     await b.del(`/api/admin/courses/${C}`);
   });

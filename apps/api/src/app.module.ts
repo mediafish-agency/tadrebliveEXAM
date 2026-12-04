@@ -9,6 +9,7 @@ import { closeDatabase } from './db/db.js';
 import { FilesModule } from './files/files.controller.js';
 import { HealthModule } from './health/health.module.js';
 import { IdentityModule } from './identity/identity.module.js';
+import { LearnModule } from './learn/learn.controller.js';
 import { SessionModule } from './session/session.module.js';
 import { UpstreamModule } from './upstream.module.js';
 import { SitePreviewModule } from './site-preview/site-preview.module.js';
@@ -21,7 +22,7 @@ import { SitePreviewModule } from './site-preview/site-preview.module.js';
 @Module({
   imports: [
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
-    UpstreamModule, SessionModule, HealthModule, FilesModule, IdentityModule, AdminModule, CatalogModule, CmsModule, SitePreviewModule,
+    UpstreamModule, SessionModule, HealthModule, FilesModule, IdentityModule, AdminModule, CatalogModule, CmsModule, SitePreviewModule, LearnModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: CsrfGuard },

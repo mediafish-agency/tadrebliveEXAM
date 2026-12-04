@@ -96,6 +96,11 @@ export class CatalogService {
     return database().db.select().from(webCourse).orderBy(asc(webCourse.sequence), asc(webCourse.moodleCourseId));
   }
 
+  /** The courses the student area may show: chosen and published (D1). The database only: an Odoo outage hides none. */
+  async offeredIds(): Promise<number[]> {
+    return (await database().db.select({ id: webCourse.moodleCourseId }).from(webCourse).where(eq(webCourse.published, true))).map((r) => r.id);
+  }
+
   async choice(moodleCourseId: number): Promise<WebCourseRow | null> {
     const [row] = await database().db.select().from(webCourse).where(eq(webCourse.moodleCourseId, moodleCourseId));
     return row ?? null;
@@ -133,15 +138,15 @@ export class CatalogService {
   }
 
   /**
-   * What the public site and the student area show: published choices that Odoo still sells, in order, with the
-   * admin's texts (an empty one falls back to Odoo's name) and the "from" price.
+   * What the public site shows: published choices that Odoo still sells and Moodle does not hide (D12), in order, with
+   * the admin's texts (an empty one falls back to Odoo's name) and the "from" price.
    */
   async publicCourses(lang: Lang) {
     const [rows, odoo] = await Promise.all([this.choices(), this.odooCatalog(lang)]);
     const byId = new Map(odoo.courses.map((c) => [c.moodle_id, c]));
     return rows.flatMap((row) => {
       const c = byId.get(row.moodleCourseId);
-      if (!row.published || !c) return [];
+      if (!row.published || !c?.visible) return [];
       return [{
         moodle_id: c.moodle_id,
         slug: row.slug,
