@@ -206,6 +206,20 @@
     "have_account": "لديك حساب بالفعل؟ سجّل الدخول",
     "expired": "انتهت صلاحية الجلسة. يرجى بدء التسجيل من جديد."
   },
+  "learn": {
+    "categories": "تصنيفات المقررات",
+    "courses": "المقررات الدراسية",
+    "my_courses": "مقرراتي الدراسية",
+    "show_only_enrolled": "إظهار مقرراتي فقط",
+    "no_courses": "لا توجد مقررات لهذه الفئة",
+    "there_are_courses": "توجد {{count}} من المقررات الدراسية",
+    "error_load": "وقع خطأ عند تحميل التصنيفات.",
+    "course_name": "اسم المقرر",
+    "course_category": "تصنيف المساق",
+    "course_progress": "تقدم المساق:",
+    "teachers": "معلمون",
+    "start_date": "تاريخ بدء المقرر"
+  },
   "errors": {
     "invalid_credentials": "بيانات الدخول غير صحيحة.",
     "too_many_attempts": "محاولات كثيرة. حاول مرة أخرى بعد {{minutes}} دقيقة.",

@@ -103,6 +103,6 @@ export class LoginPage {
 
   private async done(user: User): Promise<void> {
     this.session.user.set(user);
-    await this.router.navigateByUrl('/account');
+    await this.router.navigateByUrl('/categories');
   }
 }

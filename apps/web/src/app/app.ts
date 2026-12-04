@@ -1,17 +1,24 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { TuiButton, TuiRoot } from '@taiga-ui/core';
 import { I18nService } from './core/i18n';
+import { Session } from './core/session';
 
 @Component({
   selector: 'exam-root',
-  imports: [RouterOutlet, TranslocoPipe, TuiButton, TuiRoot],
+  imports: [RouterLink, RouterLinkActive, RouterOutlet, TranslocoPipe, TuiButton, TuiRoot],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <tui-root>
       <header class="top">
         <strong>{{ 'app.name' | transloco }}</strong>
+        @if (session.user()) {
+          <nav>
+            <a routerLink="/categories" routerLinkActive="active">{{ 'learn.categories' | transloco }}</a>
+            <a routerLink="/account" routerLinkActive="active">{{ 'account.profile' | transloco }}</a>
+          </nav>
+        }
         <button tuiButton type="button" appearance="flat" size="s" [attr.lang]="i18n.lang() === 'ar' ? 'en' : 'ar'" (click)="i18n.toggle()">
           {{ i18n.lang() === 'ar' ? 'English' : 'العربية' }}
         </button>
@@ -19,8 +26,14 @@ import { I18nService } from './core/i18n';
       <router-outlet />
     </tui-root>
   `,
-  styles: `.top { position: absolute; inset-inline: 0; inset-block-start: 0; display: flex; justify-content: space-between; align-items: center; padding: .75rem 1rem; }`,
+  styles: `
+    .top { position: absolute; inset-inline: 0; inset-block-start: 0; display: flex; gap: 1rem; justify-content: space-between; align-items: center; padding: .75rem 1rem; }
+    nav { display: flex; gap: 1rem; margin-inline-end: auto; }
+    nav a { color: var(--tui-text-secondary); text-decoration: none; font-weight: 500; font-size: .875rem; }
+    nav a.active { color: var(--tui-text-primary); }
+  `,
 })
 export class App {
   protected readonly i18n = inject(I18nService);
+  protected readonly session = inject(Session);
 }

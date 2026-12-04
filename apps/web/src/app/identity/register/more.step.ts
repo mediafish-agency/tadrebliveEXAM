@@ -169,7 +169,7 @@ export class MoreStep {
       const r = await this.flow.post<Done>('complete', { password: this.flow.password ?? this.pw() });
       if (r.logged_in) {
         this.session.user.set(r.user);
-        await this.router.navigateByUrl('/account');
+        await this.router.navigateByUrl('/categories');
       } else {
         this.flow.created.set(true); // the account exists; this browser could not be signed in (a device rule)
       }

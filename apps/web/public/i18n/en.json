@@ -206,6 +206,20 @@
     "have_account": "Already have an account? Sign in",
     "expired": "Session expired. Please restart registration."
   },
+  "learn": {
+    "categories": "Course categories",
+    "courses": "Courses",
+    "my_courses": "My courses",
+    "show_only_enrolled": "Show only my courses",
+    "no_courses": "No courses in this category",
+    "there_are_courses": "There are {{count}} courses",
+    "error_load": "An error occurred while loading categories.",
+    "course_name": "Course name",
+    "course_category": "Course category",
+    "course_progress": "Course progress:",
+    "teachers": "Teachers",
+    "start_date": "Course start date"
+  },
   "errors": {
     "invalid_credentials": "These login details are not correct.",
     "too_many_attempts": "Too many attempts. Try again in {{minutes}} minutes.",

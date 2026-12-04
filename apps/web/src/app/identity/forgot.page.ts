@@ -184,7 +184,7 @@ export class ForgotPage {
     return this.run(async () => {
       const r = await this.post<{ user: User }>('reset', { new_password: this.pw() });
       this.session.user.set(r.user);
-      await this.router.navigateByUrl('/account');
+      await this.router.navigateByUrl('/categories');
     });
   }
 
