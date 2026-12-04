@@ -8,6 +8,7 @@ import { TuiAvatar, TuiChip, TuiInitialsPipe, TuiProgress } from '@taiga-ui/kit'
 import { apiError } from '../core/api';
 import { I18nService } from '../core/i18n';
 import { Session } from '../core/session';
+import { Collapsible, FoldToggle } from './collapsible';
 import { colorOf, type LearnCourseInfo, userDate } from './learn';
 
 /** the message keys the app translates (APP course/lang.json substatus_*); another key falls back to Odoo's English text in English */
@@ -24,10 +25,10 @@ const SUBSTATUS = new Set([
  */
 @Component({
   selector: 'exam-course',
-  imports: [NgTemplateOutlet, RouterLink, TranslocoPipe, TuiAvatar, TuiButton, TuiChip, TuiIcon, TuiInitialsPipe, TuiLoader, TuiProgress],
+  imports: [Collapsible, FoldToggle, NgTemplateOutlet, RouterLink, TranslocoPipe, TuiAvatar, TuiButton, TuiChip, TuiIcon, TuiInitialsPipe, TuiLoader, TuiProgress],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <main class="learn">
+    <main class="learn" [class.modal]="modal()">
       @if (page.isLoading()) {
         <div class="state" role="status"><tui-loader size="l" /><span class="sr-only">{{ 'account.loading' | transloco }}</span></div>
       } @else if (error(); as e) {
@@ -43,9 +44,12 @@ const SUBSTATUS = new Set([
           </div>
         }
       } @else if (data(); as c) {
-        <a class="back" [routerLink]="['/categories', c.category_id]">
-          <tui-icon [icon]="i18n.isRtl() ? '@tui.arrow-right' : '@tui.arrow-left'" aria-hidden="true" />{{ 'common.back' | transloco }}
-        </a>
+        @if (!modal()) {
+          <!-- "Show only my courses" (?enrolled=1) goes back as it came, as the app's page stack keeps it -->
+          <a class="back" [routerLink]="['/categories', c.category_id]" queryParamsHandling="preserve">
+            <tui-icon [icon]="i18n.isRtl() ? '@tui.arrow-right' : '@tui.arrow-left'" aria-hidden="true" />{{ 'common.back' | transloco }}
+          </a>
+        }
         <article class="course">
           <div class="cover" [style.background]="color(c.id)">
             @if (c.image && !broken()) { <img [src]="c.image" alt="" (error)="broken.set(true)" /> }
@@ -82,7 +86,10 @@ const SUBSTATUS = new Set([
             @if (c.summary) {
               <section class="block">
                 <h2>{{ 'learn.course_summary' | transloco }}</h2>
-                <div class="exam-rich" [innerHTML]="c.summary"></div>
+                <div class="foldable">
+                  <div class="exam-rich" examCollapsible #sum="examCollapsible" [innerHTML]="c.summary"></div>
+                  @if (sum.enabled()) { <exam-fold-toggle [fold]="sum" /> }
+                </div>
               </section>
             }
 
@@ -115,7 +122,18 @@ const SUBSTATUS = new Set([
             @if (c.customfields.length) {
               <section class="block">
                 @for (f of c.customfields; track f.shortname) {
-                  <p class="field"><span class="field-name" [innerHTML]="f.name"></span>: <span class="exam-rich" [innerHTML]="f.value"></span></p>
+                  @if (f.type === 'textarea') {
+                    <!-- APP course-summary.html:137: a textarea's value folds like the summary -->
+                    <div class="field">
+                      <span class="field-name" [innerHTML]="f.name"></span>:
+                      <div class="foldable">
+                        <div class="exam-rich" examCollapsible #fv="examCollapsible" [innerHTML]="f.value"></div>
+                        @if (fv.enabled()) { <exam-fold-toggle [fold]="fv" /> }
+                      </div>
+                    </div>
+                  } @else {
+                    <p class="field"><span class="field-name" [innerHTML]="f.name"></span>: <span class="exam-rich" [innerHTML]="f.value"></span></p>
+                  }
                 }
               </section>
             }
@@ -187,6 +205,10 @@ const SUBSTATUS = new Set([
               }
             }
 
+            @if (c.enrolled && !modal()) {
+              <!-- APP course-summary.html:337-342: the page (not the modal) opens the course -->
+              <a tuiButton appearance="outline" iconStart="@tui.eye" [routerLink]="['/courses', c.id, 'contents']" queryParamsHandling="preserve">{{ 'learn.viewcourse' | transloco }}</a>
+            }
             @if (!c.enrolled) {
               <footer class="foot">
                 @if (c.can_enrol) {
@@ -208,6 +230,8 @@ const SUBSTATUS = new Set([
   `,
   styles: `
     .learn { display: grid; gap: 1rem; inline-size: min(100%, 48rem); margin-inline: auto; padding: 4rem 1rem 2rem; }
+    .learn.modal { padding: 0; inline-size: 100%; }
+    .learn.modal .course { border-radius: 0; box-shadow: none; }
     .back { display: inline-flex; gap: .25rem; align-items: center; justify-self: start; color: var(--tui-text-secondary); text-decoration: none; font-size: .875rem; }
     .course { overflow: hidden; border-radius: var(--tui-radius-l); background: var(--tui-background-base); box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 6%); }
     /* APP course-image.scss: a 5:2 cover */
@@ -229,6 +253,7 @@ const SUBSTATUS = new Set([
     :host-context([dir='rtl']) .fold tui-icon.closed { transform: rotate(90deg); }
     .teachers { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
     .teachers li { display: flex; gap: .625rem; align-items: center; font-weight: 500; }
+    .foldable { display: grid; }
     .field { margin: 0; font-size: .9375rem; }
     .field-name { font-weight: 600; }
     .price-card { padding: 1rem; border: 1px solid var(--tui-border-normal); border-radius: var(--tui-radius-m); }
@@ -255,8 +280,10 @@ export class CoursePage {
   private readonly router = inject(Router);
   private readonly session = inject(Session);
 
-  /** route `courses/:id` */
+  /** route `courses/:id`, or the course index's "i" */
   readonly id = input.required<string>();
+  /** shown at the side of the course index: no back link, no "View course" (APP course-summary isModal) */
+  readonly modal = input(false);
 
   protected readonly page = httpResource<LearnCourseInfo>(() => `/api/learn/courses/${encodeURIComponent(this.id())}?lang=${this.i18n.lang()}`);
   protected readonly data = computed(() => (this.page.hasValue() ? this.page.value() : undefined));

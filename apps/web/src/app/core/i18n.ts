@@ -18,7 +18,12 @@ export class I18nService {
   private transloco = inject(TranslocoService);
   private bidi = inject(Directionality);
 
-  readonly lang = signal<Lang>(stored() === 'en' ? 'en' : 'ar');
+  /** the student's choice, kept in localStorage */
+  readonly chosen = signal<Lang>(stored() === 'en' ? 'en' : 'ar');
+  /** a course's forced language while its page is open (APP course-language-helper): shown, never kept */
+  private readonly forced = signal<Lang | null>(null);
+  /** the language shown */
+  readonly lang = computed<Lang>(() => this.forced() ?? this.chosen());
   readonly dir = computed<Direction>(() => (this.lang() === 'ar' ? 'rtl' : 'ltr'));
   readonly isRtl = computed(() => this.dir() === 'rtl');
   /** Intl locale of every formatter (Latin digits in Arabic too) */
@@ -42,15 +47,23 @@ export class I18nService {
       }
       this.transloco.setActiveLang(lang);
       try {
-        localStorage.setItem(KEY, lang);
+        localStorage.setItem(KEY, this.chosen());
       } catch {
         // private mode: the choice lasts this visit
       }
     });
   }
 
+  /** The other language, as the student's choice: it also ends a course's forced language on its page. */
   toggle(): void {
-    this.lang.update((l) => (l === 'ar' ? 'en' : 'ar'));
+    const next = this.lang() === 'ar' ? 'en' : 'ar';
+    this.forced.set(null);
+    this.chosen.set(next);
+  }
+
+  /** A course page shows its forced language (null: the student's again), without changing the choice. */
+  force(lang: Lang | null): void {
+    this.forced.set(lang);
   }
 
   /** The current-language string of a bilingual label. */

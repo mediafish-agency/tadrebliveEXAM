@@ -43,5 +43,7 @@ body { background: var(--tui-background-base-alt); color: var(--tui-text-primary
 /* Moodle's HTML shown with [innerHTML]: a component's emulated styles cannot reach inside it */
 .exam-rich { overflow-wrap: anywhere; }
 .exam-rich :is(img, video, iframe) { max-inline-size: 100%; block-size: auto; }
+/* APP collapsible-item: on phones only (its media-breakpoint-down(sm)), folded at 80px (an activity's 64px) under a fade (learn/collapsible.ts) */
+@media (max-width: 575.98px) { .exam-folded { max-block-size: var(--exam-fold, 80px); overflow: hidden; cursor: pointer; mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5rem), transparent); } }
 .exam-ok { color: var(--tui-text-positive); font-size: 0.875rem; }
 [dir='ltr'].exam-ltr, .exam-ltr { direction: ltr; unicode-bidi: isolate; }

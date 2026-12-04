@@ -84,7 +84,8 @@ import { colorOf, type LearnPage } from './learn';
             <h2>{{ (onlyMine() ? 'learn.my_courses' : 'learn.courses') | transloco }}</h2>
             <div class="courses">
               @for (c of courses(); track c.id) {
-                <a class="course-link" [routerLink]="['/courses', c.id]"><exam-course-card [course]="c" /></a>
+                <!-- APP course-list-item: enrolled opens the course, otherwise its summary -->
+                <a class="course-link" [routerLink]="c.enrolled ? ['/courses', c.id, 'contents'] : ['/courses', c.id]" [queryParams]="mine()"><exam-course-card [course]="c" /></a>
               }
             </div>
           </section>
@@ -105,7 +106,8 @@ import { colorOf, type LearnPage } from './learn';
     .courses { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
     .tile { overflow: hidden; border-radius: var(--tui-radius-l); background: var(--tui-background-base); color: inherit; text-decoration: none; box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 6%); }
     .tile:focus-visible, .course-link:focus-visible { outline: 2px solid var(--tui-border-focus); outline-offset: 2px; }
-    .course-link { display: block; border-radius: var(--tui-radius-l); color: inherit; text-decoration: none; }
+    /* grid: the card stretches to the row's height, as before it was a link */
+    .course-link { display: grid; border-radius: var(--tui-radius-l); color: inherit; text-decoration: none; }
     /* APP categories.scss .core-category-thumb: 16:9, the image or the colour with a folder */
     .thumb { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; color: #fff; font-size: 2.5rem; }
     .thumb img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; }

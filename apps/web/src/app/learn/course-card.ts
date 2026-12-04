@@ -34,13 +34,13 @@ const ENROL_ICONS = {
         @if (c.displayname && c.shortname && c.fullname !== c.displayname) { <p class="short" [innerHTML]="c.shortname"></p> }
         <h3 class="name">
           @if (c.favourite) {
-            <tui-icon icon="@tui.star" class="star" [attr.aria-label]="'learn.favourite' | transloco" />
+            <tui-icon icon="@tui.star" class="star" role="img" [attr.aria-label]="'learn.favourite' | transloco" />
             <span class="sr-only">{{ 'learn.aria_favourite' | transloco }}</span>
           }
           <span class="sr-only">{{ 'learn.course_name' | transloco }}</span><span [innerHTML]="c.fullname"></span>
           @if (!c.enrolled) {
             @for (k of c.enrol_icons; track k) {
-              <tui-icon class="enrol" [icon]="enrolIcons[k].icon" [attr.title]="enrolIcons[k].label | transloco" [attr.aria-label]="enrolIcons[k].label | transloco" />
+              <tui-icon class="enrol" role="img" [icon]="enrolIcons[k].icon" [attr.title]="enrolIcons[k].label | transloco" [attr.aria-label]="enrolIcons[k].label | transloco" />
             }
           }
         </h3>
@@ -113,6 +113,6 @@ export class CourseCard {
   }
 
   protected amount(n: number): string {
-    return money(n, this.i18n.lang());
+    return money(n);
   }
 }
