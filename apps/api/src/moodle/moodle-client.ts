@@ -23,6 +23,10 @@ export const MOODLE_CALLS = [
   'core_webservice_get_site_info', 'core_user_get_users_by_field', 'local_mediafish_odoo_update_own_profile', 'core_user_update_picture',
   // the catalog by category (APP courses/pages/categories, components/course-list-item)
   'core_course_get_categories', 'core_course_get_courses_by_field', 'core_enrol_get_users_courses',
+  // the card's enrolment icons (APP enrol-helper getEnrolmentIcons, enrol/self and enrol/guest getInfoIcons)
+  'enrol_self_get_instance_info', 'enrol_guest_get_instance_info',
+  // the course page (APP course/pages/course-summary getCourseData)
+  'core_enrol_get_course_enrolment_methods',
 ] as const;
 export type MoodleCall = (typeof MOODLE_CALLS)[number];
 

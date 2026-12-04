@@ -15,8 +15,8 @@ import { Session } from './core/session';
         <strong>{{ 'app.name' | transloco }}</strong>
         @if (session.user()) {
           <nav>
-            <a routerLink="/categories" routerLinkActive="active">{{ 'learn.categories' | transloco }}</a>
-            <a routerLink="/account" routerLinkActive="active">{{ 'account.profile' | transloco }}</a>
+            <a routerLink="/categories" routerLinkActive="active" ariaCurrentWhenActive="page">{{ 'learn.categories' | transloco }}</a>
+            <a routerLink="/account" routerLinkActive="active" ariaCurrentWhenActive="page">{{ 'account.profile' | transloco }}</a>
           </nav>
         }
         <button tuiButton type="button" appearance="flat" size="s" [attr.lang]="i18n.lang() === 'ar' ? 'en' : 'ar'" (click)="i18n.toggle()">
@@ -30,7 +30,7 @@ import { Session } from './core/session';
     .top { position: absolute; inset-inline: 0; inset-block-start: 0; display: flex; gap: 1rem; justify-content: space-between; align-items: center; padding: .75rem 1rem; }
     nav { display: flex; gap: 1rem; margin-inline-end: auto; }
     nav a { color: var(--tui-text-secondary); text-decoration: none; font-weight: 500; font-size: .875rem; }
-    nav a.active { color: var(--tui-text-primary); }
+    nav a.active { color: var(--tui-text-primary); text-decoration: underline 2px var(--exam-red); text-underline-offset: .375rem; }
   `,
 })
 export class App {

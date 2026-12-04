@@ -3,7 +3,17 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { TuiIcon } from '@taiga-ui/core';
 import { TuiChip, TuiProgress } from '@taiga-ui/kit';
 import { I18nService } from '../core/i18n';
-import { colorOf, dayDateTime, type LearnCourse, money } from './learn';
+import { colorOf, type LearnCourse, money, userDate } from './learn';
+
+/** APP CoreEnrolInfoIcon per kind (enrol/self, enrol/guest getInfoIcons; enrol-helper getEnrolmentIcons), in Taiga's icons */
+const ENROL_ICONS = {
+  self: { icon: '@tui.log-in', label: 'learn.enrol_self' },
+  self_key: { icon: '@tui.key', label: 'learn.enrol_self' },
+  guest: { icon: '@tui.lock-open', label: 'learn.guest_access' },
+  guest_key: { icon: '@tui.key', label: 'learn.guest_access_password' },
+  browser: { icon: '@tui.external-link', label: 'learn.other_enrolments' },
+  locked: { icon: '@tui.lock', label: 'learn.not_enrollable' },
+} as const;
 
 /**
  * A course card, the app's `cardwithenrol` layout (APP courses/components/course-list-item, core-courses-course-list-item
@@ -16,13 +26,24 @@ import { colorOf, dayDateTime, type LearnCourse, money } from './learn';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @let c = course();
-    <article class="card" [class.dimmed]="c.hidden" [attr.aria-label]="c.displayname || c.fullname">
+    <article class="card" [class.dimmed]="c.hidden">
       <div class="cover" [style.background]="color(c.id)">
         @if (c.image && !broken()) { <img [src]="c.image" alt="" loading="lazy" (error)="broken.set(true)" /> }
       </div>
       <div class="body">
         @if (c.displayname && c.shortname && c.fullname !== c.displayname) { <p class="short" [innerHTML]="c.shortname"></p> }
-        <h3 class="name"><span class="sr-only">{{ 'learn.course_name' | transloco }}</span><span [innerHTML]="c.fullname"></span></h3>
+        <h3 class="name">
+          @if (c.favourite) {
+            <tui-icon icon="@tui.star" class="star" [attr.aria-label]="'learn.favourite' | transloco" />
+            <span class="sr-only">{{ 'learn.aria_favourite' | transloco }}</span>
+          }
+          <span class="sr-only">{{ 'learn.course_name' | transloco }}</span><span [innerHTML]="c.fullname"></span>
+          @if (!c.enrolled) {
+            @for (k of c.enrol_icons; track k) {
+              <tui-icon class="enrol" [icon]="enrolIcons[k].icon" [attr.title]="enrolIcons[k].label | transloco" [attr.aria-label]="enrolIcons[k].label | transloco" />
+            }
+          }
+        </h3>
         @if (c.category_name) {
           <span tuiChip appearance="primary" size="xs" class="chip">
             <span class="sr-only">{{ 'learn.course_category' | transloco }}</span><span [innerHTML]="c.category_name"></span>
@@ -47,7 +68,7 @@ import { colorOf, dayDateTime, type LearnCourse, money } from './learn';
           <label class="progress">
             <span class="sr-only">{{ 'learn.course_progress' | transloco }}</span>
             <progress tuiProgressBar size="s" max="100" [value]="c.progress"></progress>
-            <span>{{ round(c.progress) }}%</span>
+            <span>{{ floor(c.progress) }}%</span>
           </label>
         }
       </div>
@@ -63,6 +84,9 @@ import { colorOf, dayDateTime, type LearnCourse, money } from './learn';
     .body { display: grid; gap: .25rem; justify-items: start; padding: .875rem 1rem 1rem; }
     .short { margin: 0; font-size: .75rem; color: var(--tui-text-secondary); }
     .name { margin: 0 0 .25rem; font: 600 1rem/1.4 var(--tui-typography-family-display); }
+    .name tui-icon { font-size: 1rem; vertical-align: -.125em; }
+    .star { color: var(--tui-status-warning); margin-inline-end: .25rem; }
+    .enrol { color: var(--tui-text-secondary); margin-inline-start: .375rem; }
     .chip { margin-block-end: .25rem; }
     .info { display: flex; gap: .375rem; align-items: center; justify-self: stretch; margin: .125rem 0; font-size: .8125rem; color: var(--tui-text-secondary); }
     .info tui-icon { flex-shrink: 0; font-size: .875rem; }
@@ -80,10 +104,12 @@ export class CourseCard {
   /** the cover failed to load: the colour shows (APP course-image) */
   protected readonly broken = signal(false);
   protected readonly color = colorOf;
-  protected readonly round = Math.round;
+  /** APP core-progress-bar: Math.floor */
+  protected readonly floor = Math.floor;
+  protected readonly enrolIcons = ENROL_ICONS;
 
   protected date(seconds: number): string {
-    return dayDateTime(seconds, this.i18n.lang());
+    return userDate(seconds, this.i18n.lang());
   }
 
   protected amount(n: number): string {
