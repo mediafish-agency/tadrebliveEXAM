@@ -41,6 +41,28 @@ export interface LearnPage {
   courses: LearnCourse[];
 }
 
+/** GET /api/learn/courses: My courses (S5), the myoverview block's cards, with what its filters and sort read */
+export interface LearnMyCourse extends LearnCourse {
+  enddate: number | null;
+  completed: boolean;
+  lastaccess: number | null;
+}
+
+/** APP myoverview filters, in its order: the six Moodle's block settings show by default (MDL blocks/myoverview/settings.php) */
+export const MY_FILTERS = {
+  all: 'learn.filter_all',
+  inprogress: 'learn.filter_inprogress',
+  future: 'learn.filter_future',
+  past: 'learn.filter_past',
+  favourite: 'learn.filter_favourites',
+  hidden: 'learn.filter_hidden',
+} as const;
+export type MyFilter = keyof typeof MY_FILTERS;
+
+/** APP myoverview sort options (addon-block-myoverview.html:96-113); short name only when Moodle shows short names */
+export const MY_SORTS = { fullname: 'learn.course_name', shortname: 'learn.sort_shortname', lastaccess: 'learn.sort_lastaccess' } as const;
+export type MySort = keyof typeof MY_SORTS;
+
 /** GET /api/learn/courses/:id: the app's course summary (APP course/pages/course-summary) */
 export interface LearnCourseInfo {
   id: number;
@@ -236,3 +258,36 @@ export function dayDate(ymd: string, lang: Lang): string {
   if (!m) return '';
   return new Intl.DateTimeFormat(locale(lang), { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
 }
+
+// shortcut: Moodle's default grace periods, 0 days (MDL admin/settings/appearance.php coursegraceperiodafter and
+// coursegraceperiodbefore, which the app reads with tool_mobile_get_config); read them if production sets others
+/** APP courses-helper isPastCourse: completed, or its end date has passed (a course without one never ends) */
+export const isPastCourse = (c: Pick<LearnMyCourse, 'completed' | 'enddate'>, now: number): boolean =>
+  c.completed || (!!c.enddate && c.enddate * 1000 < now);
+
+/** APP courses-helper isFutureCourse: not past, and not started yet */
+export const isFutureCourse = (c: Pick<LearnMyCourse, 'completed' | 'enddate' | 'startdate'>, now: number): boolean =>
+  !!c.startdate && !isPastCourse(c, now) && c.startdate * 1000 > now;
+
+const KEEP: Record<MyFilter, (c: LearnMyCourse, now: number) => boolean> = {
+  all: (c) => !c.hidden,
+  inprogress: (c, now) => !c.hidden && !isPastCourse(c, now) && !isFutureCourse(c, now),
+  future: (c, now) => !c.hidden && isFutureCourse(c, now),
+  past: (c, now) => !c.hidden && isPastCourse(c, now),
+  favourite: (c) => !c.hidden && c.favourite,
+  hidden: (c) => c.hidden,
+};
+
+/** APP myoverview filterCourses then sortCourses: the filter, the search in the display name, the sort */
+export function myCourses(all: readonly LearnMyCourse[], filter: MyFilter, text: string, sort: MySort, now: number): LearnMyCourse[] {
+  const q = text.trim().toLowerCase();
+  const shown = all.filter((c) => KEEP[filter](c, now) && (!q || c.displayname.toLowerCase().includes(q)));
+  if (sort === 'lastaccess') return shown.sort((a, b) => (b.lastaccess || 0) - (a.lastaccess || 0));
+  return shown.sort((a, b) => a[sort].toLowerCase().localeCompare(b[sort].toLowerCase()));
+}
+
+/** APP myoverview loadSort: sorting by short name is offered only when Moodle shows short names (courselistshortnames) */
+export const shortnameSort = (all: readonly LearnMyCourse[]): boolean => {
+  const c = all[0];
+  return !!c?.displayname && !!c.shortname && c.fullname !== c.displayname;
+};

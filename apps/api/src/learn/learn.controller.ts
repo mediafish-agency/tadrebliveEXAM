@@ -20,6 +20,12 @@
  * enrolment_methods ("Enrol me" or "You cannot enrol yourself"), and Odoo get_course_subscription_info for the pricing
  * cards (none when Odoo fails, as in the app). The app's core_course_get_courses is left out: it refuses a student,
  * and its answer only lets a manager into the course.
+ *
+ * GET /api/learn/courses is My courses (S5), the app's myoverview block on its My courses tab (APP addons/block/
+ * myoverview, courses-helper getUserCoursesWithOptionsObservable): core_enrol_get_users_courses (only active enrolments
+ * in courses the student may see: MDL lib/enrollib.php:955-968, 1113-1116), kept to the chosen courses, then
+ * core_course_get_courses_by_field {field:'ids'} for their category chip and display name (the block's default
+ * displaycategories). Never cached here, so a course bought a moment ago is listed as soon as Moodle has its enrolment.
  */
 import { Controller, Get, Logger, Module, Param, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -65,6 +71,8 @@ interface MoodleCourse {
 interface MoodleEnrolment {
   id: number;
   fullname?: string;
+  shortname?: string;
+  displayname?: string;
   category?: number;
   format?: string;
   courseimage?: string;
@@ -75,6 +83,10 @@ interface MoodleEnrolment {
   isfavourite?: boolean;
   startdate?: number;
   enddate?: number;
+  /** null when completion is off (MDL enrol/externallib.php:488-501) */
+  completed?: boolean | null;
+  /** null when never opened */
+  lastaccess?: number | null;
   lang?: string;
   marker?: number;
   showactivitydates?: boolean;
@@ -313,6 +325,10 @@ const firstImage = (html = ''): string | null => filesPath(/<img[^>]+src=["']([^
 const courseImage = (c: Pick<MoodleCourse, 'courseimage' | 'overviewfiles'>): string | null =>
   filesPath(c.courseimage && !c.courseimage.startsWith('data') ? c.courseimage : c.overviewfiles?.[0]?.fileurl);
 
+/** APP course-list-item, course-summary: the progress bar only for a tracked, non-negative progress */
+const progressOf = (e: MoodleEnrolment | undefined): number | null =>
+  e && typeof e.progress === 'number' && e.progress >= 0 && e.completionusertracked !== false ? e.progress : null;
+
 /** APP courses.ts getCoursesByField: by sortorder; courses without one go last, the newest id first */
 const bySortorder = (a: MoodleCourse, b: MoodleCourse): number =>
   a.sortorder === undefined ? (b.sortorder === undefined ? b.id - a.id : 1) : b.sortorder === undefined ? -1 : a.sortorder - b.sortorder;
@@ -348,6 +364,51 @@ export class LearnController {
     @Param('id', new ZodPipe(CategoryId)) id: number, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>,
   ) {
     return this.page(req, res, s, id, q.lang ?? s.lang);
+  }
+
+  /**
+   * My courses (S5): the chosen courses the student is enrolled in, as the myoverview block's `card` items (APP
+   * course-list-item.html: no teachers, prices or enrolment icons for an enrolled course). Moodle's order: the page
+   * filters and sorts, as the block does on the device (APP myoverview.ts filterCourses, sortCourses).
+   */
+  @Get('courses')
+  async mine(@Req() req: Request, @Res({ passthrough: true }) res: Response, @CurrentSession() s: ExamSession, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>) {
+    const lang = q.lang ?? s.lang;
+    const now = Date.now();
+    const offered = new Set((await this.catalog.offeredIds()).filter((c) => (this.dead.get(c) ?? 0) < now));
+    if (!offered.size) return { courses: [] };
+    const [mine, info] = await asStudent(this.sessions, req, res, s, async (t) => {
+      const mine = (await this.moodle.call<MoodleEnrolment[]>(t, 'core_enrol_get_users_courses', { userid: s.moodleUserId!, returnusercount: false }, lang))
+        .filter((e) => offered.has(e.id));
+      // APP courses-helper loadCoursesExtraInfo: the category name and display name of the enrolled courses only
+      const info = mine.length ? await this.coursesByIds(t, mine.map((e) => e.id), lang) : [];
+      return [mine, new Map(info.map((c) => [c.id, c]))] as const;
+    });
+    return {
+      courses: mine.map((e) => {
+        const c = info.get(e.id);
+        return {
+          id: e.id,
+          fullname: e.fullname ?? '',
+          displayname: c?.displayname ?? e.displayname ?? e.fullname ?? '',
+          shortname: e.shortname ?? '',
+          category_name: c?.categoryname ?? '',
+          image: courseImage(e),
+          teachers: [],
+          startdate: e.startdate || null,
+          enrolled: true,
+          progress: progressOf(e),
+          hidden: e.hidden === true,
+          favourite: e.isfavourite === true,
+          enrol_icons: [],
+          prices: [],
+          // the block's In progress, Future and Past (APP courses-helper isPastCourse, isFutureCourse) and its sort
+          enddate: e.enddate || null,
+          completed: e.completed === true,
+          lastaccess: e.lastaccess ?? null,
+        };
+      }),
+    };
   }
 
   @Get('courses/:id')
@@ -387,8 +448,7 @@ export class LearnController {
       startdate: e?.startdate || c.startdate || null,
       enddate: e?.enddate || c.enddate || null,
       enrolled: !!e,
-      // APP course-summary getCourse: the bar only for a tracked, non-negative progress
-      progress: e && typeof e.progress === 'number' && e.progress >= 0 && e.completionusertracked !== false ? e.progress : null,
+      progress: progressOf(e),
       teachers: (c.contacts ?? []).map((x) => ({ id: x.id, fullname: x.fullname ?? '', picture: pictures.get(x.id) ?? null })),
       customfields: (c.customfields ?? []).flatMap((f) => (f.value ? [{ shortname: f.shortname, type: f.type, name: f.name, value: filesHtml(f.value) }] : [])),
       can_enrol: canEnrol,
@@ -457,7 +517,7 @@ export class LearnController {
       format: e.format ?? '',
       image: courseImage(e),
       // APP index.ts:328-342
-      progress: typeof e.progress === 'number' && e.progress >= 0 && e.completionusertracked !== false ? e.progress : null,
+      progress: progressOf(e),
       lang: forcedLang(e.lang),
       marker: e.marker ?? 0,
       showactivitydates: e.showactivitydates === true,
@@ -552,7 +612,7 @@ export class LearnController {
           startdate: c.startdate ?? null,
           enrolled: !!e,
           // the card's progress bar and dimming (APP course-list-item.html:98, 2)
-          progress: e && typeof e.progress === 'number' && e.progress >= 0 && e.completionusertracked !== false ? e.progress : null,
+          progress: progressOf(e),
           hidden: e?.hidden === true,
           // APP course-list-item.html:24 the star; the icons after the name when not enrolled (:34)
           favourite: e?.isfavourite === true,

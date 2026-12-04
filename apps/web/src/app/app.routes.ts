@@ -9,6 +9,7 @@ export const routes: Routes = [
   { path: 'account', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./identity/account.page').then((m) => m.AccountPage) },
   { path: 'categories', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./learn/categories.page').then((m) => m.CategoriesPage) },
   { path: 'categories/:id', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./learn/categories.page').then((m) => m.CategoriesPage) },
+  { path: 'courses', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./learn/my-courses.page').then((m) => m.MyCoursesPage) },
   { path: 'courses/:id', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./learn/course.page').then((m) => m.CoursePage) },
   { path: 'courses/:id/contents', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./learn/course-index.page').then((m) => m.CourseIndexPage) },
   { path: '**', redirectTo: 'categories' },

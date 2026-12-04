@@ -46,7 +46,7 @@ const SUBSTATUS = new Set([
       } @else if (data(); as c) {
         @if (!modal()) {
           <!-- "Show only my courses" (?enrolled=1) goes back as it came, as the app's page stack keeps it -->
-          <a class="back" [routerLink]="['/categories', c.category_id]" queryParamsHandling="preserve">
+          <a class="back" [routerLink]="from() === 'my' ? ['/courses'] : ['/categories', c.category_id]" [queryParams]="{ from: null }" queryParamsHandling="merge">
             <tui-icon [icon]="i18n.isRtl() ? '@tui.arrow-right' : '@tui.arrow-left'" aria-hidden="true" />{{ 'common.back' | transloco }}
           </a>
         }
@@ -284,6 +284,8 @@ export class CoursePage {
   readonly id = input.required<string>();
   /** shown at the side of the course index: no back link, no "View course" (APP course-summary isModal) */
   readonly modal = input(false);
+  /** `?from=my`: opened from My courses, where Back returns (APP: the page stack) */
+  readonly from = input<string>();
 
   protected readonly page = httpResource<LearnCourseInfo>(() => `/api/learn/courses/${encodeURIComponent(this.id())}?lang=${this.i18n.lang()}`);
   protected readonly data = computed(() => (this.page.hasValue() ? this.page.value() : undefined));

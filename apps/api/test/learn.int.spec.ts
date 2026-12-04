@@ -4,7 +4,8 @@
  * from Odoo for the session's moodle_user_id, in chunks of 200, and none (still 200) when Odoo fails; 404 for any other
  * category; a chosen course deleted in Moodle costs only itself; invalidtoken ends the session. The course page (S3):
  * the app's summary calls, best effort where the app ignores errors, the pricing cards from get_course_subscription_info. The
- * enrolled course (S4): its quiz sections (D5), the status line and the purchase options; 403 when not enrolled. The chosen set is stubbed (CatalogService.offeredIds is tested in
+ * enrolled course (S4): its quiz sections (D5), the status line and the purchase options; 403 when not enrolled. My
+ * courses (S5): the enrolments among the chosen courses, never cached. The chosen set is stubbed (CatalogService.offeredIds is tested in
  * catalog.int.spec): other files change web_course in parallel. Skipped when the database is not running.
  */
 import { createServer, type Server } from 'node:http';
@@ -134,6 +135,14 @@ const LINE = {
   end_timestamp: 1_798_754_399, renewed_until: '2027-01-31', renewed_until_timestamp: 0, moodle_group_id: 3, group_name: 'Sat', course_id: 900, group_id: 4,
   renewal: { can_renew: true, reason_key: '', price: null, max_months: 12, new_start_date: '2027-02-01', options: [] },
 };
+/** core_enrol_get_users_courses for student 77 (MDL enrol/externallib.php get_users_courses): only active enrolments */
+const E104 = {
+  id: 104, shortname: 'C104', fullname: 'Course 104', displayname: 'Course 104', category: 30, format: 'cardsections', lang: 'en', marker: 0,
+  showactivitydates: true, showcompletionconditions: true, courseimage: 'https://m.test/webservice/pluginfile.php/1/course/overviewfiles/0/o104.jpg',
+  progress: 40.5, completionusertracked: true, completed: false, hidden: true, isfavourite: true, startdate: 1_700_000_000, enddate: 1_800_000_000,
+  lastaccess: 1_764_000_000,
+};
+let mine: Body[] = [E104];
 let line: Body | null = LINE;
 let teacher = false;
 let sub: Body = SUB;
@@ -156,14 +165,7 @@ const MOODLE_WS: Record<string, (f: URLSearchParams) => unknown> = {
     if (!ids.every((id) => EXISTING.has(id))) return { exception: 'Error', message: 'Attempt to assign property "contextvalidated" on null' };
     return { courses: COURSES.filter((c) => ids.includes(c.id)), warnings: [] };
   },
-  core_enrol_get_users_courses: (f) =>
-    f.get('userid') === '77' && f.get('returnusercount') === '0'
-      ? [{
-          id: 104, fullname: 'Course 104', category: 30, format: 'cardsections', lang: 'en', marker: 0, showactivitydates: true, showcompletionconditions: true,
-          courseimage: 'https://m.test/webservice/pluginfile.php/1/course/overviewfiles/0/o104.jpg', progress: 40.5, completionusertracked: true, hidden: true,
-          isfavourite: true, startdate: 1_700_000_000, enddate: 1_800_000_000,
-        }]
-      : [],
+  core_enrol_get_users_courses: (f) => (f.get('userid') === '77' && f.get('returnusercount') === '0' ? mine : []),
   core_course_get_contents: (f) =>
     f.get('courseid') === '104' ? CONTENTS : { exception: 'moodle_exception', errorcode: 'errorcoursecontextnotvalid', message: 'x' },
   core_course_get_user_administration_options: (f) =>
@@ -277,6 +279,7 @@ beforeEach(() => {
   line = LINE;
   teacher = false;
   sub = SUB;
+  mine = [E104];
   forget();
   offered = [101, 102, 103, 104, 105, ...BULK.map((c) => c.id)];
 });
@@ -760,5 +763,90 @@ describe('learn: the enrolled course (S4)', () => {
     expect(odoo.map((d) => d['lang'])).toEqual(['en_US', 'en_US']);
     tokenRevoked = true;
     expect((await b.get('/api/learn/courses/104/contents')).json.code).toBe('login_required');
+  });
+});
+
+describe('learn: my courses (S5)', () => {
+  /** enrolments as Moodle gives them: 101 never opened and completion off, 102 completed, 106 is not chosen */
+  const E101 = { id: 101, shortname: 'C101', fullname: 'Course 101', displayname: 'Course 101', category: 11, courseimage: 'data:image/svg+xml;base64,AAAA',
+    overviewfiles: [{ fileurl: 'https://m.test/webservice/pluginfile.php/1/course/overviewfiles/0/o101.jpg' }], progress: null, completionusertracked: false,
+    completed: null, hidden: false, isfavourite: false, startdate: 0, enddate: 0, lastaccess: null };
+  const E102 = { id: 102, shortname: 'C102', fullname: 'Course 102', displayname: 'Course 102', category: 30, progress: 100, completionusertracked: true,
+    completed: true, hidden: false, isfavourite: false, startdate: 1_600_000_000, enddate: 1_650_000_000, lastaccess: 1_700_000_000 };
+  const E106 = { id: 106, shortname: 'C106', fullname: 'Course 106', displayname: 'Course 106', category: 20, hidden: false, isfavourite: false };
+
+  it('needs a session', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const r = await fetch(`${base}/api/learn/courses`);
+    expect(r.status).toBe(401);
+    expect(((await r.json()) as Body).code).toBe('login_required');
+  });
+
+  it("the chosen courses the student is enrolled in, as the block's cards, with the app's two calls", async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    mine = [E104, E101, E106, E102];
+    const b = await student();
+    const r = await b.get('/api/learn/courses');
+    expect(r.status).toBe(200);
+    expect(Object.fromEntries(form('core_enrol_get_users_courses')!)).toEqual({ userid: '77', returnusercount: '0', ...SETTINGS });
+    // the extra-info call asks for the enrolled ones only (APP courses-helper loadCoursesExtraInfo)
+    expect(Object.fromEntries(form('core_course_get_courses_by_field')!)).toEqual({ field: 'ids', value: '104,101,102', ...SETTINGS });
+    expect(ws.map((c) => c.fn)).toEqual(['core_enrol_get_users_courses', 'core_course_get_courses_by_field']);
+    expect(odoo).toEqual([]);
+    expect(r.json).toEqual({ courses: [
+      {
+        id: 104, fullname: 'Course 104', displayname: 'Course 104', shortname: 'C104', category_name: 'Cat 30',
+        image: '/api/files/1/course/overviewfiles/0/o104.jpg', teachers: [], startdate: 1_700_000_000, enrolled: true,
+        progress: 40.5, hidden: true, favourite: true, enrol_icons: [], prices: [], enddate: 1_800_000_000, completed: false, lastaccess: 1_764_000_000,
+      },
+      {
+        // the embedded pattern is skipped for the first overview file; no progress bar without tracking
+        id: 101, fullname: 'Course 101', displayname: 'Course 101', shortname: 'C101', category_name: 'Cat 11',
+        image: '/api/files/1/course/overviewfiles/0/o101.jpg', teachers: [], startdate: null, enrolled: true,
+        progress: null, hidden: false, favourite: false, enrol_icons: [], prices: [], enddate: null, completed: false, lastaccess: null,
+      },
+      {
+        // the teachers Moodle lists are not on an enrolled card (APP course-list-item.html: contacts come only from the catalog)
+        id: 102, fullname: 'Course 102', displayname: 'Course 102', shortname: 'C102', category_name: 'Cat 30', image: null, teachers: [],
+        startdate: 1_600_000_000, enrolled: true, progress: 100, hidden: false, favourite: false, enrol_icons: [], prices: [], enddate: 1_650_000_000,
+        completed: true, lastaccess: 1_700_000_000,
+      },
+    ] });
+    expect(r.text).not.toContain('mtok-1');
+  });
+
+  it('nothing chosen, or nothing chosen among the enrolments: no extra call', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = await student();
+    offered = [];
+    expect((await b.get('/api/learn/courses')).json).toEqual({ courses: [] });
+    expect(ws).toEqual([]);
+    offered = [101, 102, 103, 104];
+    mine = [E106];
+    expect((await b.get('/api/learn/courses')).json).toEqual({ courses: [] });
+    expect(ws.map((c) => c.fn)).toEqual(['core_enrol_get_users_courses']);
+  });
+
+  it('a course bought a moment ago is listed on the next visit: nothing is cached', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = await student();
+    expect((await b.get('/api/learn/courses')).json.courses).toMatchObject([{ id: 104 }]);
+    // Odoo enrolled the student after the payment (mf_lms_subscription.py enrol_manual_enrol_users)
+    mine = [E104, E101];
+    expect((await b.get('/api/learn/courses')).json.courses).toMatchObject([{ id: 104 }, { id: 101 }]);
+    expect(ws.filter((c) => c.fn === 'core_enrol_get_users_courses')).toHaveLength(2);
+  });
+
+  it('?lang= reaches both calls; another language is refused; an expired token ends the session', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = await student();
+    expect((await b.get('/api/learn/courses?lang=en')).status).toBe(200);
+    expect(ws.map((c) => c.form.get('moodlewssettinglang'))).toEqual(['en', 'en']);
+    const fr = await b.get('/api/learn/courses?lang=fr');
+    expect([fr.status, fr.json.code]).toEqual([422, 'validation']);
+    tokenRevoked = true;
+    expect((await b.get('/api/learn/courses')).json.code).toBe('login_required');
+    tokenRevoked = false;
+    expect((await b.get('/api/learn/courses')).json.code).toBe('login_required');
   });
 });
