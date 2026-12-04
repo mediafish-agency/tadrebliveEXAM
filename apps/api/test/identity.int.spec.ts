@@ -34,6 +34,9 @@ const DEFAULTS: Record<string, (data: Body) => Body> = {
   forgot_password_verify_otp: () => ok({ fp_token: 'fp-4' }),
   forgot_password_reset: () => ok(CREDS),
   change_password: () => ok(CREDS),
+  account_phones: () => ok({ phones: [{ id: 1, phone: '+201001234567', masked: '+2010****4567', is_primary: true, is_verified: true, extra: 'hidden' }] }),
+  account_add_phone_send_otp: () => ok({ token: 'ap-1', otp_ref: '', otp_expires_in: 600 }),
+  account_add_phone_verify: () => ok({ message: 'added' }),
 };
 
 /** Moodle web services of the profile (02 I13), answering the session user 77 only */
@@ -388,5 +391,52 @@ describe('profile', () => {
     tokenRevoked = true;
     expect(await b.get('/api/account/profile').then((r) => [r.status, r.json.code])).toEqual([401, 'login_required']);
     expect((await b.get('/api/auth/me')).json).toEqual({ logged_in: false });
+  });
+});
+
+describe('phones', () => {
+  const login = (b: ReturnType<typeof browser>) => b.post('/api/auth/login', { identifier: '1000123', password: 'pw', mode: 'account_email' });
+  const ADD = { phone_e164: '+201112223334', phone_country_code: 'EG', turnstile: 'pass' };
+
+  it('lists the session user\'s phones and adds one with its code, the Odoo token kept server-side', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = browser();
+    expect((await b.get('/api/account/phones')).status).toBe(401);
+    await login(b);
+    expect((await b.get('/api/account/phones')).json).toEqual({ phones: [{ id: 1, phone: '+201001234567', masked: '+2010****4567', is_primary: true, is_verified: true }] });
+    expect(last('account_phones')).toMatchObject({ moodle_user_id: 77 });
+    expect((await b.post('/api/account/phones/verify', { code: '123456' })).json.code).toBe('flow_expired');
+    expect((await b.post('/api/account/phones/send', { ...ADD, moodle_user_id: 1 })).status).toBe(422);
+    turnstileOk = false;
+    expect((await b.post('/api/account/phones/send', ADD)).json.code).toBe('turnstile_failed');
+    turnstileOk = true;
+    const sent = await b.post('/api/account/phones/send', ADD);
+    expect(sent.json).toEqual({ otp_expires_in: 600 });
+    expect(last('account_add_phone_send_otp')).toMatchObject({ moodle_user_id: 77, phone_e164: ADD.phone_e164, phone_country_code: 'EG' });
+    expect(last('account_add_phone_send_otp')).not.toHaveProperty('turnstile');
+    expect((await b.post('/api/account/phones/send', ADD)).status).toBe(429); // 1 per 60 s per phone
+    // a wrong code: Odoo's text stays upstream, its next token is kept for the next try (as the app)
+    answer.account_add_phone_verify = (d) => (d['token'] === 'ap-2' ? ok() : { code: 400, status: 'error', message: 'Invalid OTP. 4 attempt(s) remaining.', token: 'ap-2' });
+    const wrong = await b.post('/api/account/phones/verify', { code: '000000' });
+    expect([wrong.status, wrong.json.code, wrong.text.includes('ap-2') || wrong.text.includes('attempt')]).toEqual([400, 'rejected', false]);
+    expect((await b.post('/api/account/phones/verify', { code: '123456' })).json).toEqual({ ok: true });
+    expect(last('account_add_phone_verify')).toMatchObject({ token: 'ap-2', otp_code: '123456' });
+    expect((await b.post('/api/account/phones/verify', { code: '123456' })).json.code).toBe('flow_expired');
+  });
+
+  it('passes on Odoo\'s refusals as codes: a taken number, a send too soon, an expired token', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = browser();
+    await login(b);
+    answer.account_add_phone_send_otp = () => ({ code: 409, status: 'error', message: 'This phone number is already registered in this app.' });
+    expect(await b.post('/api/account/phones/send', ADD).then((r) => [r.status, r.json.code])).toEqual([409, 'conflict']);
+    clock += 61_000;
+    answer.account_add_phone_send_otp = () => ({ code: 429, status: 'error', message: 'wait', retry_after: 42, last_channel: 'sms' });
+    expect(await b.post('/api/account/phones/send', ADD).then((r) => [r.status, r.json.details?.['retry_after']])).toEqual([429, 42]);
+    clock += 61_000;
+    answer = {};
+    await b.post('/api/account/phones/send', ADD);
+    answer.account_add_phone_verify = () => ({ code: 401, status: 'error', message: 'Session expired. Please start over.' });
+    expect((await b.post('/api/account/phones/verify', { code: '123456' })).json.code).toBe('flow_expired');
   });
 });

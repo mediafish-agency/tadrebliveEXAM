@@ -15,7 +15,7 @@ import { OdooClient, OdooTransportError, type OdooCallContext, type OdooCallName
 import { type ExamSession, SessionService } from '../session/session.service.js';
 
 export type Lang = 'ar' | 'en';
-export type Flow = 'register' | 'login' | 'forgot';
+export type Flow = 'register' | 'login' | 'forgot' | 'add_phone';
 
 /** Per-session flow state (session.data): the flow's Odoo token and the phone its OTP limits count on. */
 export interface FlowData {
@@ -157,8 +157,8 @@ export class IdentityService {
     await this.sessions.setData(s, { ...s.data, ...patch });
   }
 
-  /** Keep the flow token in step with Odoo's answer (registration answers carry it; forgot-password rotates it). */
-  async followToken(s: ExamSession, body: Record<string, unknown>, key: 'registration_token' | 'fp_token'): Promise<void> {
+  /** Keep the flow token in step with Odoo's answer (registration answers carry it; forgot-password and add-phone rotate it). */
+  async followToken(s: ExamSession, body: Record<string, unknown>, key: 'registration_token' | 'fp_token' | 'token'): Promise<void> {
     const next = str(body[key]);
     if (next && next !== (s.data as FlowData).token) await this.patchFlow(s, { token: next });
   }

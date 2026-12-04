@@ -13,13 +13,13 @@ import type { ExamSession } from '../session/session.service.js';
 import type { Rule } from '../core/rate-limit.js';
 import { type FlowData, IdentityService, limits, pick, str, type Lang } from './identity.service.js';
 
-const phoneE164 = z.string().regex(/^\+[1-9]\d{6,14}$/);
+export const phoneE164 = z.string().regex(/^\+[1-9]\d{6,14}$/);
 const phoneLocal = z.string().max(20);
-const countryCode = z.string().max(3);
+export const countryCode = z.string().max(3);
 const name = z.string().trim().min(1).max(100);
 const gender = z.enum(['male', 'female']);
-const turnstile = z.string().min(1).max(2048);
-const otpCode = z.string().regex(/^\d{6}$/);
+export const turnstile = z.string().min(1).max(2048);
+export const otpCode = z.string().regex(/^\d{6}$/);
 export const langSchema = z.enum(['ar', 'en']).default('ar');
 const opt = (max: number) => z.string().max(max).optional();
 
