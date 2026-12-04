@@ -178,7 +178,7 @@ export class IdentityService {
       const t = await this.moodle.token(username, password);
       if (t.ok) {
         token = t.token;
-        info = await this.moodle.call(token, 'core_webservice_get_site_info');
+        info = await this.moodle.call(token, 'core_webservice_get_site_info', {}, lang);
       }
     } catch {
       // a Moodle exception or an outage: Odoo vouched for these credentials, so the fault is server-side

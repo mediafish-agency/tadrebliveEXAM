@@ -2,7 +2,8 @@
  * Client of the Moodle web services, used the way the app uses them (service `moodle_mobile_app`):
  *   token    POST {MOODLE_URL}/login/token.php  username, password, service   → {token} | {error, errorcode}
  *   call     POST {MOODLE_URL}/webservice/rest/server.php?moodlewsrestformat=json&wsfunction=…  wstoken + params
- *            → JSON, or HTTP 200 {exception, errorcode, message}
+ *            with the app's settings (filter, fileurl, lang) → JSON, or HTTP 200 {exception, errorcode, message};
+ *            a PHP Error inside the function comes back without errorcode (MDL webservice/rest/locallib.php generate_error)
  *   file     GET  {MOODLE_URL}/webservice/pluginfile.php/<path>?token=…   (the token never reaches the browser, 05 §3)
  *   upload   POST {MOODLE_URL}/webservice/upload.php  multipart token, filearea=draft, itemid=0, file_1
  *            → [{itemid, filename…}] | [{errortype, error}] | {error, errorcode} (MDL public/webservice/upload.php)
@@ -12,6 +13,27 @@
  */
 import { z } from 'zod';
 import { readCapped, SizeError } from '../core/http/read-capped.js';
+
+/**
+ * Every wsfunction the BFF may call, all of them calls the app makes with its service moodle_mobile_app. Add one here
+ * only together with the route that needs it (as ODOO_CALLS).
+ */
+export const MOODLE_CALLS = [
+  // identity (02 I1, I13)
+  'core_webservice_get_site_info', 'core_user_get_users_by_field', 'local_mediafish_odoo_update_own_profile', 'core_user_update_picture',
+  // the catalog by category (APP courses/pages/categories, components/course-list-item)
+  'core_course_get_categories', 'core_course_get_courses_by_field', 'core_enrol_get_users_courses',
+] as const;
+export type MoodleCall = (typeof MOODLE_CALLS)[number];
+
+/** A Moodle file URL as a files-proxy path (the proxy adds the token); anything that is not a pluginfile URL: null. */
+export function filesPath(url: string | undefined): string | null {
+  const at = url?.indexOf('/pluginfile.php/') ?? -1;
+  return url && at >= 0 ? `/api/files/${url.slice(at + '/pluginfile.php/'.length)}` : null;
+}
+
+/** Moodle's formatted HTML with its file URLs on the files proxy. */
+export const filesHtml = (html: string): string => html.replace(/\bhttps?:\/\/[^"'\s<>]*?\/pluginfile\.php\//gi, '/api/files/');
 
 export class MoodleError extends Error {
   constructor(
@@ -64,7 +86,7 @@ const TokenSchema = z.union([
   z.object({ token: z.string().min(1) }),
   z.object({ error: z.string().optional(), errorcode: z.string() }),
 ]);
-const ExceptionSchema = z.object({ exception: z.string(), errorcode: z.string() });
+const ExceptionSchema = z.object({ exception: z.string(), errorcode: z.string().optional() });
 /** upload.php is an AJAX_SCRIPT: a thrown exception comes back as {error, errorcode}; a refused file as {errortype} */
 const UploadSchema = z.union([
   z.tuple([z.object({ itemid: z.number().int().positive() })]).rest(z.unknown()),
@@ -98,14 +120,20 @@ export class MoodleClient {
     return 'token' in r.data ? { ok: true, token: r.data.token } : { ok: false, errorcode: r.data.errorcode };
   }
 
-  async call<T = unknown>(token: string, wsfunction: string, params: Record<string, Param> = {}): Promise<T> {
-    if (!/^[a-z0-9_]+$/.test(wsfunction)) throw new Error(`bad wsfunction: ${wsfunction}`);
+  /** `lang`: the language Moodle formats the answer in (the session's), as the app sends its own. */
+  async call<T = unknown>(token: string, wsfunction: MoodleCall, params: Record<string, Param> = {}, lang?: 'ar' | 'en'): Promise<T> {
+    // a runtime check too: a name may come through an untyped path
+    if (!(MOODLE_CALLS as readonly string[]).includes(wsfunction)) throw new Error(`Moodle call not allowed: ${String(wsfunction)}`);
     const url = `${this.base}/webservice/rest/server.php?moodlewsrestformat=json&wsfunction=${wsfunction}`;
     const body = flattenParams(params);
+    // every app call: Moodle's filters on (multilang…), file URLs rewritten, the app's language (APP authenticated-site.ts:449-450, 819)
+    body.set('moodlewssettingfilter', 'true');
+    body.set('moodlewssettingfileurl', 'true');
+    if (lang) body.set('moodlewssettinglang', lang);
     body.set('wstoken', token);
     const json = await this.post(wsfunction, url, body);
     const ex = ExceptionSchema.safeParse(json);
-    if (ex.success) throw new MoodleError(ex.data.errorcode, wsfunction);
+    if (ex.success) throw new MoodleError(ex.data.errorcode ?? ex.data.exception, wsfunction);
     return json as T;
   }
 

@@ -353,10 +353,10 @@ describe('profile', () => {
   const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString('base64');
 
   it('shows a Moodle picture through the files proxy; the theme\'s default picture is none', async () => {
-    const { picturePath } = await import('../src/identity/profile.controller.js');
-    expect(picturePath('https://m.test/webservice/pluginfile.php/5/user/icon/boost/f1?rev=2')).toBe('/api/files/5/user/icon/boost/f1?rev=2');
-    expect(picturePath('https://m.test/theme/image.php/boost/core/1/u/f1')).toBeNull();
-    expect(picturePath(undefined)).toBeNull();
+    const { filesPath } = await import('../src/moodle/moodle-client.js');
+    expect(filesPath('https://m.test/webservice/pluginfile.php/5/user/icon/boost/f1?rev=2')).toBe('/api/files/5/user/icon/boost/f1?rev=2');
+    expect(filesPath('https://m.test/theme/image.php/boost/core/1/u/f1')).toBeNull();
+    expect(filesPath(undefined)).toBeNull();
   });
 
   it('reads and saves the Moodle profile of the session user, with Moodle\'s column limits', async (ctx) => {
@@ -372,7 +372,10 @@ describe('profile', () => {
       expect((await b.post('/api/account/profile', bad)).status, JSON.stringify(bad)).toBe(422);
     }
     expect((await b.post('/api/account/profile', edit)).json).toEqual({ ok: true, user: { id: 77, fullname: 'Sara Ali' } });
-    expect(Object.fromEntries(lastWs('local_mediafish_odoo_update_own_profile')!)).toEqual({ firstname: 'Sara', lastname: 'Ali', city: 'Cairo', country: 'EG', address: '', wstoken: 'mtok-1' });
+    expect(Object.fromEntries(lastWs('local_mediafish_odoo_update_own_profile')!)).toEqual({
+      firstname: 'Sara', lastname: 'Ali', city: 'Cairo', country: 'EG', address: '', wstoken: 'mtok-1',
+      moodlewssettingfilter: 'true', moodlewssettingfileurl: 'true', moodlewssettinglang: 'ar', // as the app sends them
+    });
     expect((await b.get('/api/auth/me')).json).toEqual({ logged_in: true, user: { id: 77, fullname: 'Sara Ali' } });
   });
 
