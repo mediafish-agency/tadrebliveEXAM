@@ -82,7 +82,7 @@ export class PreviewController {
     // the courses as the site shows them: for a course page's header and for the courses block (none while Odoo fails)
     const { page } = input;
     const needed = page.kind === 'course' || page.doc.sections.some((s) => s.type === 'courses');
-    const courses = needed ? await this.catalog.publicCourses(input.lang).catch(() => []) : [];
+    const courses = needed ? await this.catalog.publicCatalog(input.lang).then((c) => c.courses).catch(() => []) : [];
     // a course page whose course is not on the site previews as a plain page
     const course = page.kind === 'course' ? courses.find((c) => `courses/${c.slug}` === page.slug) : undefined;
     const out = course ? renderCoursePage({ ...input, course, courses }) : renderPreviewDocument({ ...input, courses });

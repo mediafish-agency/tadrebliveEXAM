@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/test/site/hostile-content.spec.ts (commit 22554e87), changed: exam (no brand settings, plans, posts or /signin).
+// Copied from ECMS Pro apps/api/test/site/hostile-content.spec.ts (commit 22554e87), changed: exam (no brand settings, plans, posts or /signin); the category and course pages (S6).
 /**
  * Hostile values in EVERY field around the page blocks (blocks.spec poisons the blocks themselves): the published globals
  * (nav, footer, consent texts, announcement, contact, social, SEO defaults) and media rows — rendered through every page
@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { CMS_PAGE_KINDS } from '@exam/shared';
-import { renderPlatformPage, renderPlatformView, type SiteGlobalsView, type SiteMediaView } from '../../src/site-kit/api.js';
+import { renderCategoryPage, renderCoursePage, renderPlatformPage, renderPlatformView, type SiteGlobalsView, type SiteMediaView } from '../../src/site-kit/api.js';
 import { MEDIA, l, live, page, showcaseDocs } from './fixtures.js';
 
 const P = [
@@ -81,6 +81,18 @@ describe('hostile values around the blocks', () => {
           check(r.html, `view ${view.kind} ${lang}`);
         }
       }
+    }
+  });
+
+  it('leave the category and course pages inert: hostile category names and descriptions, and course texts', () => {
+    const categories = [1, 2, 3].map((id) => ({ id, parent: id === 1 ? 0 : id - 1, name: pick(id), description: pick(id + 3), courses: ['x'] }));
+    const course = { slug: 'x', title: pick(6), summary: pick(7), category: pick(8), category_id: 3, from: null };
+    for (const lang of ['ar', 'en'] as const) {
+      const base = live(page(showcaseDocs()[0]!), { lang, globals: poisonGlobals(), media: MEDIA2, courses: [course] });
+      for (const category of [null, ...categories]) {
+        check(renderCategoryPage({ ...base, categories, category }).html, `category ${category?.id ?? 'root'} ${lang}`);
+      }
+      check(renderCoursePage({ ...base, course, page: null }).html, `course ${lang}`);
     }
   });
 });

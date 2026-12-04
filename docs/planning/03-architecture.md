@@ -117,7 +117,7 @@ flowchart TB
 
 | Path | Served by |
 |---|---|
-| `/` and every CMS page, `/courses/<slug>`, `/en/…`, `/sitemap.xml`, `/robots.txt` | site server (site-kit, D10) |
+| `/` and every CMS page, `/courses/<slug>`, `/categories[/<id>]`, `/en/…`, `/sitemap.xml`, `/robots.txt` | site server (site-kit, D10) |
 | `/learn/*` | SPA (shell from Caddy, assets from the CDN) |
 | `/files/*` | Caddy, from the media directory (immutable) |
 | `/api/*` | BFF (student routes only) |
@@ -207,9 +207,10 @@ flowchart TB
 **What it never holds:** names of record, prices, groups, enrolments. These are read live from Odoo and Moodle with the app's own calls (02).
 
 **One new Odoo call** (in `mf_lms_exam_web`): `get_web_catalog`.
-- It is read-only and returns the app's Moodle instance's courses that have online subscriptions on: Moodle id, name, category, and every online subscription price line.
-- It has the same shape as `_cs_serialize_price(with_group=True)`, without the per-student group filter of `_cs_available_prices_for` (`CS:477-497`).
-- It feeds two things: the admin's course picker and the public prices (visitors see "from" the lowest line).
+- It is read-only and returns the app's Moodle instance's courses that have online subscriptions on: Moodle id, name, category, category id, Moodle sortorder, and every online subscription price line.
+- Its price lines have the same shape as `_cs_serialize_price(with_group=True)`, without the per-student group filter of `_cs_available_prices_for` (`CS:477-497`).
+- It also returns a top-level `categories` list: the visible Moodle categories on the way up to the returned courses (id, path, sortorder, name, description), the instance root left out (S6).
+- It feeds three things: the admin's course picker, the public prices (visitors see "from" the lowest line) and the public category pages (`/categories[/<id>]`).
 - The BFF caches it for 60 s and serves it stale for up to 24 h (05).
 - It is needed because pricing needs a known student today (`CS:369-383`), and no existing call returns prices without one. The developer API's `get_catalog` has courses but no prices: `mf_lms_api_developer/models/developer_api_service.py:286`.
 - Logged-in students still get their personal prices from the existing `get_courses_subscription_info`.
@@ -350,7 +351,7 @@ Prices, students, payments and enrolments stay in Odoo and are not editable here
 - The course page (`/courses/<slug>`) is a page type with JSON-LD `Course` + `Offer`.
 
 **What is left behind** (back later only if asked):
-- blog, help centre, categories, redirects;
+- blog, help centre, redirects;
 - the lead form, analytics/RUM intake, scheduled publishing;
 - ECMS's mock screens and marketing copy.
 

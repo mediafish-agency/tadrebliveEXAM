@@ -135,6 +135,13 @@ describe('sitemap, robots, security.txt', () => {
     expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
   });
 
+  it('lists the category pages in both languages, none for an empty tree (S6)', () => {
+    const xml = sitemapXml(ORIGIN, sitemapEntries({ pages: [], categories: [{ id: 1 }, { id: 12 }] }));
+    for (const p of ['/categories', '/en/categories', '/categories/1', '/en/categories/12']) expect(xml).toContain(`<loc>${ORIGIN}${p}</loc>`);
+    expect(xml).toContain(`<xhtml:link rel="alternate" hreflang="en" href="${ORIGIN}/en/categories/12"/>`);
+    expect(sitemapEntries({ pages: [], categories: [] })).toEqual([]);
+  });
+
   it('robots: disallows the student SPA, the API and the preview', () => {
     expect(robotsTxt(ORIGIN)).toBe(`User-agent: *\nDisallow: /learn/\nDisallow: /api/\nDisallow: /__preview/\n\nSitemap: ${ORIGIN}/sitemap.xml\n`);
   });

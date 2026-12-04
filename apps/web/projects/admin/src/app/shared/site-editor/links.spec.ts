@@ -31,9 +31,11 @@ describe('links', () => {
     expect(isBrokenLink('/en/nothing', pages, anchors)).toBe(true);
     expect(isBrokenLink('#faq', pages, anchors)).toBe(false);
     expect(isBrokenLink('#missing', pages, anchors)).toBe(true);
-    for (const ok of ['/learn', '/learn/login?next=1', '/robots.txt', '/sitemap.xml', '/files/p/ab/x.webp', '/courses/physics-1', '/en/courses/physics-1']) {
+    for (const ok of ['/learn', '/learn/login?next=1', '/robots.txt', '/sitemap.xml', '/files/p/ab/x.webp', '/courses/physics-1', '/en/courses/physics-1', '/categories', '/en/categories']) {
       expect(isBrokenLink(ok, pages, anchors), ok).toBe(false);
     }
+    // a category's id lives in Odoo: the API refuses the link at publish, so it is marked here too (S6)
+    expect(isBrokenLink('/categories/5', pages, anchors)).toBe(true);
     expect(isBrokenLink('/learner', pages, anchors)).toBe(true);
     expect(isBrokenLink('/admin', pages, anchors)).toBe(true);
     expect(isBrokenLink('https://example.com/x', pages, anchors)).toBe(false);

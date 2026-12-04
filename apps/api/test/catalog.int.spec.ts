@@ -2,7 +2,8 @@
  * The course offer over HTTP (03 D4) against a fake Odoo and the local Postgres: only courses an admin chose AND
  * published AND Odoo still sells reach the public catalog; the admin routes need an admin, refuse the public origin,
  * refuse a course Odoo does not sell, keep slugs unique, reorder only the whole set, and are audited. A CMS course page
- * previews under its course's header (title, price from Odoo).
+ * previews under its course's header (title, price from Odoo). The public catalog carries those courses' category tree
+ * (S6).
  * Skipped when the database is not running.
  */
 import { createServer, type Server } from 'node:http';
@@ -23,6 +24,8 @@ let offered = [
   { moodle_id: A, name: 'Physics', category: 'Science', visible: true, prices: [price(300), price(250)] },
   { moodle_id: B, name: 'Chemistry', category: 'Science', visible: true, prices: [price(100)] },
 ];
+/** get_web_catalog's `categories` (S6); undefined: an Odoo without them */
+let categories: unknown[] | undefined;
 let odooUp = true;
 const langs: unknown[] = [];
 
@@ -34,7 +37,7 @@ const upstream: Server = createServer((req, res) => {
     if (callname !== 'get_web_catalog' || !odooUp) return res.writeHead(502).end();
     langs.push(data['lang']);
     res.writeHead(200, { 'content-type': 'application/json' })
-      .end(JSON.stringify({ jsonrpc: '2.0', result: { code: 200, status: 'success', data: { courses: offered, truncated: false } } }));
+      .end(JSON.stringify({ jsonrpc: '2.0', result: { code: 200, status: 'success', data: { courses: offered, categories, truncated: false } } }));
   });
 });
 
@@ -122,7 +125,7 @@ describe('course offer', () => {
     expect((await catalogService.offeredIds()).filter((id) => [A, B, C].includes(id))).toEqual([A]);
 
     let shown = mine((await pub.get('/api/catalog?lang=ar')).json['courses'] as { moodle_id: number }[]);
-    expect(shown).toEqual([{ moodle_id: A, slug: slug('a'), title: 'فيزياء', summary: 'ملخص', category: 'Science', from: { amount: 250, currency_symbol: 'ج.م', currency_code: 'EGP' } }]);
+    expect(shown).toEqual([{ moodle_id: A, slug: slug('a'), title: 'فيزياء', summary: 'ملخص', category: 'Science', category_id: null, from: { amount: 250, currency_symbol: 'ج.م', currency_code: 'EGP' } }]);
     clock += 61_000; // the public catalog is cached 60 s; the admin list never is
     expect(mine((await pub.get('/api/catalog?lang=en')).json['courses'] as { moodle_id: number }[])[0]).toMatchObject({ title: 'Physics', summary: 'Summary' });
 
@@ -207,5 +210,41 @@ describe('course offer', () => {
     expect(await preview(list)).toContain(`<h3><a href="/courses/${slug('b')}">Chemistry</a></h3>`);
     expect((await b.post('/api/admin/cms/pages', { slug: `courses/${slug('b')}/x`, kind: 'course', title: { ar: 'س', en: 'x' } })).json.code).toBe('cms_slug_invalid');
     await b.del(`/api/admin/courses/${B}`);
+  });
+
+  it('the public catalog lists the D1 category tree of the published courses, in Moodle\'s order (S6)', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = await admin();
+    const D = A + 3;
+    const before = offered;
+    const course = (moodle_id: number, name: string, category_id: number, sortorder?: number) =>
+      ({ moodle_id, name, category: 'Leaf', visible: true, prices: [], category_id, sortorder });
+    // C is not published; D sits under a category Moodle hides, so Odoo gives it none (category_id 0)
+    offered = [course(A, 'Physics', 2, 20002), course(B, 'Chemistry', 2, 20001), course(C, 'Biology', 3), course(D, 'Secret', 0)];
+    const cat = (moodle_id: number, parent: number, path: string, sortorder: number, name: string, description = '') =>
+      ({ moodle_id, parent, depth: path.split('/').length - 1, path, sortorder, name, description });
+    categories = [cat(4, 0, '/4', 100000, 'IGCSE'), cat(1, 0, '/1', 10000, 'Science & Maths', 'Every science subject'), cat(2, 1, '/1/2', 20000, 'Grade 12'), cat(3, 1, '/1/3', 30000, 'Grade 11')];
+    try {
+      for (const [id, s, published] of [[A, 'a', true], [B, 'b', true], [C, 'c', false], [D, 'd', true]] as const) {
+        expect((await b.put(`/api/admin/courses/${id}`, choice(s, published))).status).toBe(200);
+      }
+      clock += 61_000;
+      const r = (await browser(PUBLIC).get('/api/catalog?lang=en')).json;
+      expect(r['categories']).toEqual([
+        { id: 1, parent: 0, name: 'Science & Maths', description: 'Every science subject', courses: [] },
+        { id: 2, parent: 1, name: 'Grade 12', description: '', courses: [slug('b'), slug('a')] },
+      ]);
+      // the courses keep the admin's order; the category is the tree's, none outside it
+      expect((r['courses'] as { moodle_id: number }[]).filter((c) => [A, B, C, D].includes(c.moodle_id))).toMatchObject([
+        { moodle_id: A, category: 'Grade 12', category_id: 2 }, { moodle_id: B, category: 'Grade 12', category_id: 2 }, { moodle_id: D, category: '', category_id: null },
+      ]);
+      categories = undefined;
+      clock += 61_000;
+      expect((await browser(PUBLIC).get('/api/catalog?lang=en')).json['categories']).toEqual([]);
+    } finally {
+      offered = before;
+      categories = undefined;
+      for (const id of [A, B, C, D]) await b.del(`/api/admin/courses/${id}`);
+    }
   });
 });

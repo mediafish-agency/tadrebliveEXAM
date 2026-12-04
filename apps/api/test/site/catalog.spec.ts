@@ -1,6 +1,7 @@
 /**
  * exam-site's view of the BFF's public catalog (src/site/catalog.ts): fresh for 60 s, one request per language at a
- * time, the last answer for up to 24 h while the BFF fails (asked again at most every 10 s), malformed entries dropped.
+ * time, the last answer for up to 24 h while the BFF fails (asked again at most every 10 s), malformed entries dropped;
+ * the category tree (S6) parsed the same way, and none from a BFF without it.
  */
 import { describe, expect, it } from 'vitest';
 import { SiteCatalog } from '../../src/site/catalog.js';
@@ -44,6 +45,20 @@ describe('SiteCatalog', () => {
     const t = setup();
     t.reply(async () => Response.json({ courses: [course('ok'), course('Bad Slug'), course('no-price', null), { slug: 'x' }, course('cur', { amount: 1, currency_code: 'egp' })] }));
     expect((await t.cat.courses('ar'))?.courses.map((c) => c.slug)).toEqual(['ok', 'no-price']);
+  });
+
+  it('parses the category tree leniently (a malformed category dropped), none from a BFF without it; a course\'s category id', async () => {
+    const t = setup();
+    expect((await t.cat.courses('ar'))?.categories).toEqual([]);
+    const cat = (id: number, over: Record<string, unknown> = {}) => ({ id, parent: 0, name: `K${id}`, description: '', courses: ['physics'], ...over });
+    t.reply(async () => Response.json({
+      courses: [{ ...course('physics'), category_id: 2 }, { ...course('chem'), category_id: null }, { ...course('bad'), category_id: 0 }],
+      categories: [cat(1, { courses: [] }), cat(2, { parent: 1, extra: 'x' }), cat(0), cat(3, { courses: ['Bad Slug'] }), cat(4, { description: 'x'.repeat(2001) }), { id: 5 }],
+    }));
+    t.tick(61_000);
+    const a = await t.cat.courses('ar');
+    expect(a?.categories).toEqual([cat(1, { courses: [] }), cat(2, { parent: 1 })]);
+    expect(a?.courses.map((c) => [c.slug, c.category_id])).toEqual([['physics', 2], ['chem', null]]);
   });
 
   it('when the BFF fails: the last answer (24 h at most), asked again after 10 s; null without one', async () => {

@@ -1,6 +1,7 @@
 /**
  * The website's course offer (03 D4): the courses chosen at admin.exam.tadreb.live (`web_course`) joined with Odoo's
- * public catalog (`get_web_catalog`, mf_lms_exam_web): names, categories and every online-subscription price line.
+ * public catalog (`get_web_catalog`, mf_lms_exam_web): names, categories and every online-subscription price line, and
+ * (S6) the Moodle categories above those courses, for the public category pages.
  * Odoo's answer is cached 60 s per language and served stale for up to 24 h while Odoo fails (05 §7).
  */
 import { Injectable } from '@nestjs/common';
@@ -31,11 +32,26 @@ const OdooCourse = z.object({
   category: z.string(),
   visible: z.boolean(),
   prices: z.array(Price),
+  // S6 (mf_lms_exam_web 19.0.1.1.0; absent from an older Odoo): the Moodle category id (0: none, or one Odoo no longer
+  // has or that Moodle hides) and Moodle's course sortorder (0: not synced since the upgrade)
+  category_id: z.number().int().nonnegative().optional(),
+  sortorder: z.number().int().optional(),
 });
 export type OdooCourse = z.infer<typeof OdooCourse>;
+/** A visible Moodle category on the way up to a course Odoo returned (S6), the instance root left out. */
+const OdooCategory = z.object({
+  moodle_id: z.number().int().positive(),
+  parent: z.number().int().nonnegative(),
+  path: z.string().regex(/^(\/[1-9]\d*)+$/),
+  sortorder: z.number().int(),
+  name: z.string(),
+  description: z.string(),
+});
+export type OdooCategory = z.infer<typeof OdooCategory>;
 
 export interface OdooCatalog {
   courses: OdooCourse[];
+  categories: OdooCategory[];
   truncated: boolean;
   /** served from an older answer because Odoo failed just now */
   stale: boolean;
@@ -47,9 +63,45 @@ export function fromPrice(c: OdooCourse): { amount: number; currency_symbol: str
   return lowest ? { amount: lowest.total_amount, currency_symbol: lowest.currency_symbol, currency_code: lowest.currency_code } : null;
 }
 
+/** A category of the public tree (S6): its direct, shown courses by slug, in Moodle's order. */
+export interface PublicCategory { id: number; parent: number; name: string; description: string; courses: string[] }
+
+/** Moodle's sortorder, 0 (not synced since the upgrade) or missing last, as the app and /learn's bySortorder do. */
+const rank = (sortorder: number | undefined): number => sortorder || Number.MAX_SAFE_INTEGER;
+
+/**
+ * The public category tree, built as /learn builds it from Moodle (learn.controller.ts page()):
+ * - D1: only the categories on the way down to a shown course;
+ * - a course whose category, or any category above it, is not in Odoo's list (hidden in Moodle, or archived in Odoo)
+ *   adds none: Moodle drops a hidden category's subtree (MDL course/externallib.php:2066-2075);
+ * - D3: categories by Moodle's sortorder (one depth-first counter, so siblings come out in Moodle's order), ties by id;
+ *   each category's direct courses by Moodle's course sortorder, ties in the admin's order.
+ */
+export function publicCategories(cats: readonly OdooCategory[], shown: readonly { slug: string; course: OdooCourse }[]): PublicCategory[] {
+  const byId = new Map(cats.map((c) => [c.moodle_id, c]));
+  /** a category on a shown course's chain → its parent, taken from that chain */
+  const live = new Map<number, number>();
+  const direct = new Map<number, { slug: string; sortorder: number | undefined }[]>();
+  for (const { slug, course } of shown) {
+    const leaf = byId.get(course.category_id ?? 0);
+    const path = leaf?.path.split('/').filter(Boolean).map(Number) ?? [];
+    // hostile Odoo: a chain counts only when each crumb is a category whose own path is exactly that prefix and the
+    // last is the leaf, so it is acyclic and repeats none by construction; Odoo's `parent` is never read
+    if (!leaf || path.at(-1) !== leaf.moodle_id || !path.every((id, i) => byId.get(id)?.path === `/${path.slice(0, i + 1).join('/')}`)) continue;
+    path.forEach((id, i) => live.set(id, path[i - 1] ?? 0));
+    direct.set(leaf.moodle_id, [...(direct.get(leaf.moodle_id) ?? []), { slug, sortorder: course.sortorder }]);
+  }
+  return [...byId.values()].filter((c) => live.has(c.moodle_id))
+    .sort((a, b) => rank(a.sortorder) - rank(b.sortorder) || a.moodle_id - b.moodle_id)
+    .map((c) => ({
+      id: c.moodle_id, parent: live.get(c.moodle_id)!, name: c.name, description: c.description.slice(0, 2000),
+      courses: (direct.get(c.moodle_id) ?? []).sort((a, b) => rank(a.sortorder) - rank(b.sortorder)).map((x) => x.slug),
+    }));
+}
+
 @Injectable()
 export class CatalogService {
-  private readonly cache = new Map<Lang, { at: number; courses: OdooCourse[]; truncated: boolean }>();
+  private readonly cache = new Map<Lang, { at: number; courses: OdooCourse[]; categories: OdooCategory[]; truncated: boolean }>();
   private readonly inflight = new Map<Lang, Promise<OdooCatalog>>();
   /** tests move the clock */
   now: () => number = Date.now;
@@ -62,7 +114,7 @@ export class CatalogService {
    */
   odooCatalog(lang: Lang, maxAgeMs = FRESH_MS): Promise<OdooCatalog> {
     const hit = this.cache.get(lang);
-    if (hit && this.now() - hit.at < maxAgeMs) return Promise.resolve({ courses: hit.courses, truncated: hit.truncated, stale: false });
+    if (hit && this.now() - hit.at < maxAgeMs) return Promise.resolve({ courses: hit.courses, categories: hit.categories, truncated: hit.truncated, stale: false });
     let p = this.inflight.get(lang);
     if (!p) {
       p = this.fetch(lang).finally(() => this.inflight.delete(lang));
@@ -73,7 +125,7 @@ export class CatalogService {
 
   private async fetch(lang: Lang): Promise<OdooCatalog> {
     try {
-      const r = await this.odoo.call<{ courses?: unknown; truncated?: unknown }>('get_web_catalog', {}, { lang });
+      const r = await this.odoo.call<{ courses?: unknown; categories?: unknown; truncated?: unknown }>('get_web_catalog', {}, { lang });
       if (!r.ok) throw new Error(`get_web_catalog: ${r.code ?? ''} ${r.errorKey ?? ''}`);
       const list = Array.isArray(r.data?.courses) ? r.data.courses : [];
       // one malformed entry never hides the others
@@ -81,12 +133,17 @@ export class CatalogService {
         const parsed = OdooCourse.safeParse(c);
         return parsed.success ? [parsed.data] : [];
       });
-      const entry = { at: this.now(), courses, truncated: r.data?.truncated === true };
+      // an Odoo without S6 sends none
+      const categories = (Array.isArray(r.data?.categories) ? r.data.categories : []).flatMap((c) => {
+        const parsed = OdooCategory.safeParse(c);
+        return parsed.success ? [parsed.data] : [];
+      });
+      const entry = { at: this.now(), courses, categories, truncated: r.data?.truncated === true };
       this.cache.set(lang, entry);
-      return { courses, truncated: entry.truncated, stale: false };
+      return { courses, categories, truncated: entry.truncated, stale: false };
     } catch (e) {
       const old = this.cache.get(lang);
-      if (old && this.now() - old.at < STALE_MS) return { courses: old.courses, truncated: old.truncated, stale: true };
+      if (old && this.now() - old.at < STALE_MS) return { courses: old.courses, categories: old.categories, truncated: old.truncated, stale: true };
       throw apiError(e instanceof OdooTransportError && e.inDoubt ? 503 : 502, 'upstream_unavailable');
     }
   }
@@ -139,23 +196,31 @@ export class CatalogService {
 
   /**
    * What the public site shows: published choices that Odoo still sells and Moodle does not hide (D12), in order, with
-   * the admin's texts (an empty one falls back to Odoo's name) and the "from" price.
+   * the admin's texts (an empty one falls back to Odoo's name) and the "from" price; and their category tree (S6).
    */
-  async publicCourses(lang: Lang) {
+  async publicCatalog(lang: Lang) {
     const [rows, odoo] = await Promise.all([this.choices(), this.odooCatalog(lang)]);
     const byId = new Map(odoo.courses.map((c) => [c.moodle_id, c]));
-    return rows.flatMap((row) => {
-      const c = byId.get(row.moodleCourseId);
-      if (!row.published || !c?.visible) return [];
-      return [{
+    const shown = rows.flatMap((row) => {
+      const course = byId.get(row.moodleCourseId);
+      return row.published && course?.visible ? [{ row, slug: row.slug, course }] : [];
+    });
+    const categories = publicCategories(odoo.categories, shown);
+    const leaf = new Map(categories.flatMap((k) => k.courses.map((slug) => [slug, k] as const)));
+    return {
+      courses: shown.map(({ row, course: c }) => ({
         moodle_id: c.moodle_id,
         slug: row.slug,
         title: row.title[lang] || c.name,
         summary: row.summary[lang] || '',
-        category: c.category,
+        // the tree's name; none outside the tree, as Moodle gives a student none for a category it hides
+        // (MDL course/externallib.php:2681-2683); an Odoo without S6: its name as before
+        category: leaf.get(row.slug)?.name ?? (c.category_id === undefined ? c.category : ''),
+        category_id: leaf.get(row.slug)?.id ?? null,
         from: fromPrice(c),
-      }];
-    });
+      })),
+      categories,
+    };
   }
 }
 

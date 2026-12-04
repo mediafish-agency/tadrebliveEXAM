@@ -36,8 +36,11 @@ export interface LinkContext {
   media: ReadonlyMap<number, MediaInfo>;
 }
 
-/** Routes the site server serves from other data than CMS pages (always there). */
-const FIXED_SITE_PATHS = new Set(['/robots.txt', '/sitemap.xml']);
+/**
+ * Routes the site server serves from other data than CMS pages (always there). /categories/<id> is not: its ids live
+ * in Odoo, so a link to one cannot be checked here (S6).
+ */
+const FIXED_SITE_PATHS = new Set(['/robots.txt', '/sitemap.xml', '/categories']);
 
 const issue = (sectionId: string | null, path: string, lang: Lang | null, code: CmsPublishIssue['code']): CmsPublishIssue => ({ sectionId, path, lang, code });
 const blank = (s: string | undefined | null): boolean => !s || !s.trim();
