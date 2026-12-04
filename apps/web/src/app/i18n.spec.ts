@@ -15,6 +15,8 @@ describe('public/i18n', () => {
     for (const step of ['identify', 'phone', 'code', 'password']) keys.add(`forgot.next_${step}`); // 'forgot.next_' + step()
     for (const m of code.match(/const KNOWN = new Set\(\[([^\]]+)\]/)![1]!.matchAll(/'([a-z_]+)'/g)) keys.add(`errors.${m[1]}`);
     for (const m of code.match(/const SUBSTATUS = new Set\(\[([^\]]+)\]/)![1]!.matchAll(/'([a-z_]+)'/g)) keys.add(`learn.substatus_${m[1]}`); // `learn.substatus_${key}`
+    // `learn.${unit}${n === 1 ? '' : 's'}` (learn.ts formatTime)
+    for (const m of code.match(/const UNITS = \[(.+)\] as const/)![1]!.matchAll(/'([a-z]+)'/g)) keys.add(`learn.${m[1]}`).add(`learn.${m[1]}s`);
     keys.add('errors.unknown');
     expect(keys.size).toBeGreaterThan(40);
     for (const l of ['ar', 'en']) expect([...keys].filter((k) => !has(lang(l), k)), l).toEqual([]);

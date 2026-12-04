@@ -30,7 +30,7 @@ import { apiError } from '../core/http/errors.js';
 import { ZodPipe } from '../core/http/zod.pipe.js';
 import { asStudent } from '../moodle/as-student.js';
 import type { Lang } from '../identity/identity.service.js';
-import { filesHtml, filesPath, MoodleClient, MoodleError } from '../moodle/moodle-client.js';
+import { filesHtml, filesPath, MoodleClient, MoodleError, MoodleTransportError } from '../moodle/moodle-client.js';
 import { OdooClient, OdooTransportError } from '../odoo/odoo-client.js';
 import { CurrentSession, LoggedInGuard } from '../session/session.guard.js';
 import { type ExamSession, SessionService } from '../session/session.service.js';
@@ -61,15 +61,57 @@ interface MoodleCourse {
   enrollmentmethods?: string[];
 }
 
-/** core_enrol_get_users_courses, what the card adds for an enrolled course (APP course-list-item.html:2, 98) */
+/** core_enrol_get_users_courses, what the card adds for an enrolled course (APP course-list-item.html:2, 98) and the course index uses (APP course/pages/index) */
 interface MoodleEnrolment {
   id: number;
+  fullname?: string;
+  category?: number;
+  format?: string;
+  courseimage?: string;
+  overviewfiles?: { fileurl?: string }[];
   progress?: number | null;
   completionusertracked?: boolean;
   hidden?: boolean;
   isfavourite?: boolean;
   startdate?: number;
   enddate?: number;
+  lang?: string;
+  marker?: number;
+  showactivitydates?: boolean;
+  showcompletionconditions?: boolean | null;
+}
+
+/** core_course_get_contents, a module: what the quiz card uses (MDL course/externallib.php:276-335) */
+interface MoodleModule {
+  id: number;
+  name: string;
+  modname: string;
+  visible?: number;
+  uservisible?: boolean;
+  visibleoncoursepage?: number;
+  description?: string;
+  availabilityinfo?: string;
+  completion?: number;
+  completiondata?: {
+    state: number;
+    isoverallcomplete?: boolean;
+    istrackeduser?: boolean;
+    isautomatic?: boolean;
+    overrideby?: number | null;
+    details?: { rulename: string; rulevalue: { status: number; description: string } }[];
+  };
+  dates?: { label: string; timestamp: number; dataid?: string }[];
+  customdata?: string;
+}
+
+/** core_course_get_contents, a section (MDL course/externallib.php:206-226); `component` marks a subsection */
+interface MoodleSection {
+  id: number;
+  name: string;
+  section: number;
+  summary?: string;
+  component?: string | null;
+  modules?: MoodleModule[];
 }
 
 /** core_course_get_courses_by_field {field:'id'}, what the course page adds (MDL course/externallib.php get_course_public_information) */
@@ -83,8 +125,15 @@ interface MoodleCourseInfo extends MoodleCourse {
 /** not strict: any other key (moodle_user_id…) is ignored, never used */
 const LearnQuery = z.object({ lang: z.enum(['ar', 'en']).optional() });
 const CategoryId = z.coerce.number().int().positive().max(2 ** 31 - 1);
+/** how long a page waits for an Odoo card (OdooClient's own limit is 15 s) before it shows without it */
+const ODOO_CARD_MS = 4_000;
+
 /** how long a chosen id that Moodle fails on (a deleted course) is left out before it is tried again */
 const DEAD_MS = 10 * 60_000;
+/** the app keeps Moodle's enrolment answers 12 h per user (CoreCacheUpdateFrequency.RARELY, authenticated-site.ts:87-91) */
+const ICONS_MS = 12 * 3600_000;
+/** at most this many courses ask Moodle for their enrolment icons at once */
+const ICON_LOOKUPS = 4;
 /** Odoo refuses more than 200 ids in one call (_CS_MAX_BULK_COURSES, mf_course_subscription_call_handler.py:43) */
 const PRICE_BATCH = 200;
 /** one course of get_courses_subscription_info; a price row keeps what the card shows */
@@ -114,6 +163,8 @@ const Subscription = z.object({
     name: z.string(),
     total_courses: z.number(),
     course_names: z.array(z.string()),
+    // the bundle's published price before VAT; the purchase card drops a bundle without one (APP course-subscription.ts:194-196)
+    discount_amount_total: z.number().catch(0),
     discount_price_in_vat_amount: z.number(),
     discount_amount: z.number(),
     currency_symbol: z.string(),
@@ -121,7 +172,118 @@ const Subscription = z.object({
   // an Odoo older than message_key, or a message that is False: the app shows nothing
   message_key: z.string().catch(''),
   message: z.string().catch(''),
+  // older servers: unpaid (APP coursePurchaseOptions reads it as falsy)
+  fees_collection_paid: z.boolean().catch(false),
 });
+type Subscription = z.infer<typeof Subscription>;
+
+/** get_course_subscription_status data (mf_course_subscription_status_call_handler.py:281-311), what the card reads (APP subscription-status.ts) */
+const StatusData = z.object({
+  subscription: z.object({
+    start_date: z.string().catch(''),
+    end_date: z.string().catch(''),
+    start_timestamp: z.number().catch(0),
+    end_timestamp: z.number().catch(0),
+    renewed_until: z.string().catch(''),
+    course_id: z.number().optional().catch(undefined),
+    renewal: z.object({ can_renew: z.boolean() }).nullish().catch(null),
+  }).nullable(),
+});
+
+/** D5: quiz modules only; mod_bubblesheetquiz is a paper exam, out of scope */
+const QUIZ = 'quiz';
+/** APP course.ts treatAvailablityInfo: the "show more" item of Moodle's restriction list goes */
+const SHOW_MORE = /<li[^>]*data-action=["']showmore["'][^>]*>[\s\S]*?<\/li>/gi;
+const sectionIdOf = (m: MoodleModule): number => {
+  try {
+    return Number((JSON.parse(m.customdata ?? '{}') as { sectionid?: unknown }).sectionid) || 0;
+  } catch {
+    return 0;
+  }
+};
+
+/** a quiz as the card draws it (APP components/module); Moodle's HTML on the files proxy */
+const quizOf = (m: MoodleModule) => ({
+  id: m.id,
+  name: m.name,
+  visible: m.visible !== 0,
+  uservisible: m.uservisible !== false,
+  // stealth: counted on the section card, never drawn (APP all-sections.ts:118, course-section.html:85)
+  oncoursepage: m.visibleoncoursepage !== 0,
+  completion: m.completion ?? 0,
+  // APP course.ts:618-625: kept only for a tracked activity
+  completiondata: m.completion && m.completiondata
+    ? {
+        state: m.completiondata.state,
+        isoverallcomplete: m.completiondata.isoverallcomplete === true,
+        istrackeduser: m.completiondata.istrackeduser !== false,
+        isautomatic: m.completiondata.isautomatic === true,
+        details: (m.completiondata.details ?? []).map((d) => ({ rulename: d.rulename, status: d.rulevalue.status, description: d.rulevalue.description })),
+      }
+    : null,
+  dates: (m.dates ?? []).map((d) => ({ label: d.label, timestamp: d.timestamp })),
+  description: filesHtml(m.description ?? ''),
+  // Moodle links each activity it names (MDL availability/info.php format_info); the app opens those inside, the web
+  // has no page for them yet (X1), so the name stays as text
+  availability: filesHtml((m.availabilityinfo ?? '').replace(SHOW_MORE, '').replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, '$1')),
+});
+
+type Quiz = ReturnType<typeof quizOf>;
+
+/**
+ * core_course_get_contents as the app folds it (APP course.ts:939-958: a subsection takes its module's place), then D5:
+ * quizzes only, and a section without one is left out. A section the student may not enter comes with no modules
+ * (MDL course/externallib.php:416-417), so it is left out too; the fake stealth section (-1) the app never shows.
+ */
+export function quizSections(all: MoodleSection[]) {
+  const subs = new Map(all.filter((x) => x.component).map((x) => [x.id, x]));
+  const quizzes = (ms: MoodleModule[] = []) => ms.filter((m) => m.modname === QUIZ).map(quizOf);
+  return all
+    .filter((x) => !x.component && x.id !== -1)
+    .map((x) => ({
+      id: x.id,
+      section: x.section,
+      name: x.name,
+      summary: filesHtml(x.summary ?? ''),
+      // APP all-sections.ts getSectionImage: the summary's first image
+      image: firstImage(x.summary),
+      items: (x.modules ?? []).flatMap((m): (Quiz | { sub: { id: number; name: string; quizzes: Quiz[] } })[] => {
+        if (m.modname === QUIZ) return [quizOf(m)];
+        const sub = subs.get(sectionIdOf(m));
+        if (!sub || sub.component !== `mod_${m.modname}`) return [];
+        const q = quizzes(sub.modules);
+        return q.length ? [{ sub: { id: sub.id, name: sub.name, quizzes: q } }] : [];
+      }),
+    }))
+    .filter((x) => x.items.length);
+}
+
+/**
+ * APP course-subscription.ts coursePurchaseOptions: the fees rows and the bundles with a published price, the
+ * cheapest first one of them (no currency check, as the app); null once the fees are paid or with nothing to buy.
+ */
+export function purchaseOf(s: Subscription | null) {
+  if (!s || s.fees_collection_paid) return null;
+  const fees = s.show_fees_collection ? s.fees_collection_prices : [];
+  const bundles = s.show_course_bundles ? s.course_bundles.filter((b) => b.discount_amount_total > 0) : [];
+  if (!fees.length && !bundles.length) return null;
+  const cheapest = [
+    ...fees.map((f) => ({ amount: f.total_amount, currency: f.currency_symbol })),
+    ...bundles.map((b) => ({ amount: b.discount_price_in_vat_amount, currency: b.currency_symbol })),
+  ].filter((c) => Number.isFinite(c.amount)).reduce<{ amount: number; currency: string } | null>((m, c) => (!m || c.amount < m.amount ? c : m), null);
+  return {
+    message_key: s.message_key,
+    fees: fees.map((f) => ({ group_id: f.group_id, group_name: f.group_name, total_amount: f.total_amount, currency_symbol: f.currency_symbol })),
+    bundles: bundles.map((b) => ({ id: b.id, name: b.name, total_courses: b.total_courses, course_names: b.course_names, discount_price_in_vat_amount: b.discount_price_in_vat_amount, discount_amount: b.discount_amount, currency_symbol: b.currency_symbol })),
+    cheapest,
+  };
+}
+
+/** APP course-language-helper extractLang: Moodle's "Force language" when it is one of the app's languages */
+const forcedLang = (lang = ''): Lang | null => {
+  const l = lang.replace('_', '-');
+  return l === 'ar' || l === 'en' ? l : null;
+};
 
 /** APP enrol-helper getEnrolmentsByType with the app's enrol handlers: self is "Enrol me", fee and paypal enrol in the browser */
 const BROWSER_ENROL = new Set(['fee', 'paypal']);
@@ -130,11 +292,25 @@ type EnrolIcon = 'self' | 'self_key' | 'guest' | 'guest_key' | 'browser' | 'lock
 /** APP CoreUtils.isTrueOrOne */
 const isOn = (v: unknown): boolean => v === true || v === 'true' || v === 1 || v === '1';
 
+/** fn over items, at most `limit` at a time; the results in the items' order */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 /** APP categories.ts extractImageUrl: the first <img> of the description (a category has no image field) */
 const firstImage = (html = ''): string | null => filesPath(/<img[^>]+src=["']([^"']+)["']/i.exec(html)?.[1]?.replace(/&amp;/g, '&'));
 
 /** APP components/course-image setCourseColor: Moodle's course image (its generated pattern included), else the first overview file */
-const courseImage = (c: MoodleCourse): string | null =>
+const courseImage = (c: Pick<MoodleCourse, 'courseimage' | 'overviewfiles'>): string | null =>
   filesPath(c.courseimage && !c.courseimage.startsWith('data') ? c.courseimage : c.overviewfiles?.[0]?.fileurl);
 
 /** APP courses.ts getCoursesByField: by sortorder; courses without one go last, the newest id first */
@@ -147,6 +323,12 @@ export class LearnController {
   private readonly log = new Logger('learn');
   /** shortcut: kept per process (one BFF process, 03 D9); a shared store if the BFF ever runs as several */
   private readonly dead = new Map<number, number>();
+  /**
+   * The card's enrolment icons per student and course (self enrolment depends on the student: MDL enrol/self/lib.php
+   * get_enrol_info can_self_enrol). The promise is kept, so views at the same moment share one set of calls.
+   * shortcut: per process and pruned only of expired entries when large; a shared store if the BFF runs as several.
+   */
+  private readonly icons = new Map<string, { until: number; icons: Promise<EnrolIcon[]> }>();
 
   constructor(
     private readonly catalog: CatalogService,
@@ -210,34 +392,119 @@ export class LearnController {
       teachers: (c.contacts ?? []).map((x) => ({ id: x.id, fullname: x.fullname ?? '', picture: pictures.get(x.id) ?? null })),
       customfields: (c.customfields ?? []).flatMap((f) => (f.value ? [{ shortname: f.shortname, type: f.type, name: f.name, value: filesHtml(f.value) }] : [])),
       can_enrol: canEnrol,
-      subscription: await this.subscription(s, id, lang),
+      // the app's summary waits for these cards (course-summary.ts:205-211): not bounded here
+      subscription: await this.odooReadNow('get_course_subscription_info', Subscription, s, id, lang),
     };
   }
 
-  /** A Moodle answer the page can do without (the app ignores these errors); an expired token still ends the session. */
-  private async bestEffort<T>(call: Promise<T>, fallback: T): Promise<T> {
+  /**
+   * A Moodle answer the page can do without (the app ignores these errors), refused or not delivered; an expired token
+   * still ends the session. `fellBack` hears of it, so a degraded answer is not cached.
+   */
+  private async bestEffort<T>(call: Promise<T>, fallback: T, fellBack?: () => void): Promise<T> {
     try {
       return await call;
     } catch (e) {
-      if (e instanceof MoodleError && !e.invalidToken) return fallback;
-      throw e;
+      if (!(e instanceof MoodleError && !e.invalidToken) && !(e instanceof MoodleTransportError)) throw e;
+      fellBack?.();
+      return fallback;
     }
   }
 
-  /** The pricing cards: null when Odoo fails or refuses, so none shows (APP course-summary loadCourseSubscriptionInfo). */
-  private async subscription(s: ExamSession, id: number, lang: Lang) {
+  /**
+   * GET /api/learn/courses/:id/contents, the app's course index (APP course/pages/index, pages/contents) for an enrolled
+   * student: core_enrol_get_users_courses (enrolled? title, format, image, progress, forced language), core_course_get_
+   * contents with the app's options (contents.ts:236, course.ts:897-931) reduced to the quizzes (D5), the subscription
+   * status line (Odoo get_course_subscription_status) and the purchase options (get_course_subscription_info), hidden
+   * for a teacher (APP purchase-options guessIsTeacher: core_course_get_user_administration_options reports). The
+   * course view is logged as the app does on opening it (course-format.ts logView). Not enrolled, or no longer: 403
+   * not_enrolled, and the page shows the summary instead (the app's course list sends them there).
+   */
+  @Get('courses/:id/contents')
+  async contents(
+    @Req() req: Request, @Res({ passthrough: true }) res: Response, @CurrentSession() s: ExamSession,
+    @Param('id', new ZodPipe(CategoryId)) id: number, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>,
+  ) {
+    const lang = q.lang ?? s.lang;
+    if ((this.dead.get(id) ?? 0) >= Date.now() || !(await this.catalog.offeredIds()).includes(id)) throw apiError(404, 'not_found');
+    const [[e, sections, teacher], status, subscription] = await Promise.all([
+      asStudent(this.sessions, req, res, s, async (t) => {
+        const [mine, sections, admin] = await Promise.all([
+          this.moodle.call<MoodleEnrolment[]>(t, 'core_enrol_get_users_courses', { userid: s.moodleUserId!, returnusercount: false }, lang),
+          // not enrolled: Moodle refuses the course context (MDL course/externallib.php:153-161), the enrolment says why
+          this.moodle.call<MoodleSection[]>(t, 'core_course_get_contents', {
+            courseid: id,
+            options: [{ name: 'excludemodules', value: false }, { name: 'excludecontents', value: true }, { name: 'includestealthmodules', value: true }],
+          }, lang).catch((err: unknown) => err),
+          this.bestEffort(this.moodle.call<{ courses?: { id: number; options?: { name: string; available: boolean }[] }[] }>(t, 'core_course_get_user_administration_options', { courseids: [id] }, lang), {}),
+        ]);
+        const e = mine.find((x) => x.id === id);
+        if (!e) throw apiError(403, 'not_enrolled');
+        if (sections instanceof Error) throw sections;
+        // only once the course has loaded (APP course-format.ts logView): Moodle would log a guest's view too
+        await this.bestEffort(this.moodle.call(t, 'core_course_view_course', { courseid: id }, lang), null);
+        const teacher = !!admin.courses?.find((c) => c.id === id)?.options?.some((o) => o.name === 'reports' && o.available);
+        return [e, sections as MoodleSection[], teacher] as const;
+      }),
+      this.odooRead('get_course_subscription_status', StatusData, s, id, lang),
+      this.odooRead('get_course_subscription_info', Subscription, s, id, lang),
+    ]);
+    const line = status?.subscription;
+    return {
+      id,
+      fullname: e.fullname ?? '',
+      category_id: e.category ?? null,
+      format: e.format ?? '',
+      image: courseImage(e),
+      // APP index.ts:328-342
+      progress: typeof e.progress === 'number' && e.progress >= 0 && e.completionusertracked !== false ? e.progress : null,
+      lang: forcedLang(e.lang),
+      marker: e.marker ?? 0,
+      showactivitydates: e.showactivitydates === true,
+      showcompletionconditions: e.showcompletionconditions === true,
+      sections: quizSections(sections),
+      // APP subscription-status.ts:144-158: a line without its end is no card
+      status: line?.end_timestamp
+        ? {
+            start_date: line.start_date, end_date: line.end_date, start_timestamp: line.start_timestamp, end_timestamp: line.end_timestamp,
+            renewed_until: line.renewed_until, can_renew: !!line.renewal?.can_renew && !!line.course_id,
+          }
+        : null,
+      purchase: teacher ? null : purchaseOf(subscription),
+    };
+  }
+
+  /**
+   * One Odoo read of the course page: null when Odoo fails, refuses or answers in an unexpected shape, so its card does
+   * not show (APP course-summary loadCourseSubscriptionInfo, course-subscription.ts getCourseSubscriptionStatus).
+   */
+  private async odooRead<S extends z.ZodType>(callname: 'get_course_subscription_info' | 'get_course_subscription_status', schema: S, s: ExamSession, id: number, lang: Lang): Promise<z.infer<S> | null> {
+    // the course index: the app's index loads these cards on their own, beside the page; here a slow Odoo only costs
+    // the card, not the page (the summary uses odooReadNow, as the app's summary waits for them)
+    // (shortcut: the late answer is dropped; a separate endpoint would let the card arrive later, as in the app)
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((done) => {
+      timer = setTimeout(() => {
+        this.log.warn({ msg: `${callname} too slow`, after_ms: ODOO_CARD_MS });
+        done(null);
+      }, ODOO_CARD_MS);
+    });
+    return Promise.race([this.odooReadNow(callname, schema, s, id, lang), late]).finally(() => clearTimeout(timer));
+  }
+
+  private async odooReadNow<S extends z.ZodType>(callname: 'get_course_subscription_info' | 'get_course_subscription_status', schema: S, s: ExamSession, id: number, lang: Lang): Promise<z.infer<S> | null> {
     try {
-      const r = await this.odoo.call('get_course_subscription_info', { moodle_user_id: s.moodleUserId, moodle_course_id: id }, { lang, deviceToken: s.deviceToken() });
+      const r = await this.odoo.call(callname, { moodle_user_id: s.moodleUserId, moodle_course_id: id }, { lang, deviceToken: s.deviceToken() });
       if (!r.ok) {
-        this.log.warn({ msg: 'get_course_subscription_info refused', code: r.code, reason: r.errorKey });
+        this.log.warn({ msg: `${callname} refused`, code: r.code, reason: r.errorKey });
         return null;
       }
-      const p = Subscription.safeParse(r.data);
-      if (!p.success) this.log.warn({ msg: 'get_course_subscription_info: unexpected answer', issues: p.error.issues.slice(0, 3).map((i) => i.path.join('.')) });
+      const p = schema.safeParse(r.data);
+      if (!p.success) this.log.warn({ msg: `${callname}: unexpected answer`, issues: p.error.issues.slice(0, 3).map((i) => i.path.join('.')) });
       return p.success ? p.data : null;
     } catch (e) {
       if (!(e instanceof OdooTransportError)) throw e;
-      this.log.warn({ msg: 'get_course_subscription_info unreachable', kind: e.kind });
+      this.log.warn({ msg: `${callname} unreachable`, kind: e.kind });
       return null;
     }
   }
@@ -263,7 +530,8 @@ export class LearnController {
     const here = id ? courses.filter((c) => c.categoryid === id).sort(bySortorder) : [];
     const enrolled = new Map(mine.map((e) => [e.id, e]));
     const prices = await this.prices(s, here.filter((c) => !enrolled.has(c.id)).map((c) => c.id), lang);
-    const icons = await asStudent(this.sessions, req, res, s, (t) => Promise.all(here.map((c) => (enrolled.has(c.id) ? [] : this.enrolIcons(t, c, lang)))));
+    const icons = await asStudent(this.sessions, req, res, s, (t) =>
+      mapLimit(here, ICON_LOOKUPS, async (c) => (enrolled.has(c.id) ? [] : this.cachedIcons(s.moodleUserId!, t, c, lang))));
     return {
       category: current ? { id: current.id, name: current.name, description: filesHtml(current.description ?? ''), parent: current.parent } : null,
       categories: cats
@@ -322,22 +590,43 @@ export class LearnController {
    * key; guest: its first active instance's), then "Other enrolments" for a fee or paypal type, else the lock. Only self
    * and guest ask Moodle, so a course without them costs no call; an answer Moodle refuses adds no icon.
    */
-  private async enrolIcons(t: string, c: MoodleCourse, lang: Lang): Promise<EnrolIcon[]> {
+  private async enrolIcons(t: string, c: MoodleCourse, lang: Lang): Promise<{ icons: EnrolIcon[]; partial: boolean }> {
     const types = [...new Set(c.enrollmentmethods ?? [])];
     const icons: EnrolIcon[] = [];
+    let partial = false;
+    const answer = <T>(call: Promise<T>, fallback: T) => this.bestEffort(call, fallback, () => (partial = true));
     if (types.includes('self') || types.includes('guest')) {
-      const methods = (await this.bestEffort(this.moodle.call<{ id: number; type: string; status: unknown }[]>(t, 'core_enrol_get_course_enrolment_methods', { courseid: c.id }, lang), []))
+      const methods = (await answer(this.moodle.call<{ id: number; type: string; status: unknown }[]>(t, 'core_enrol_get_course_enrolment_methods', { courseid: c.id }, lang), []))
         .filter((m) => isOn(m.status));
       const self = await Promise.all(methods.filter((m) => m.type === 'self').map((m) =>
-        this.bestEffort(this.moodle.call<{ enrolpassword?: string }>(t, 'enrol_self_get_instance_info', { instanceid: m.id }, lang), null)));
+        answer(this.moodle.call<{ enrolpassword?: string }>(t, 'enrol_self_get_instance_info', { instanceid: m.id }, lang), null)));
       if (self.some((x) => x && !x.enrolpassword)) icons.push('self');
       if (self.some((x) => x?.enrolpassword)) icons.push('self_key');
       const guest = methods.find((m) => m.type === 'guest');
-      const info = guest && (await this.bestEffort(this.moodle.call<{ instanceinfo?: { passwordrequired?: boolean } }>(t, 'enrol_guest_get_instance_info', { instanceid: guest.id }, lang), null));
+      const info = guest && (await answer(this.moodle.call<{ instanceinfo?: { passwordrequired?: boolean } }>(t, 'enrol_guest_get_instance_info', { instanceid: guest.id }, lang), null));
       if (info?.instanceinfo) icons.push(info.instanceinfo.passwordrequired ? 'guest_key' : 'guest');
     }
     if (types.some((x) => BROWSER_ENROL.has(x))) icons.push('browser');
-    return icons.length ? icons : ['locked'];
+    return { icons: icons.length ? icons : ['locked'], partial };
+  }
+
+  /**
+   * enrolIcons, kept ICONS_MS per student and course when it asks Moodle (self or guest); an answer built on a failed
+   * call, or a failure, is not kept.
+   */
+  private cachedIcons(userId: number, t: string, c: MoodleCourse, lang: Lang): Promise<EnrolIcon[]> {
+    const types = [...new Set(c.enrollmentmethods ?? [])].sort();
+    if (!types.includes('self') && !types.includes('guest')) return this.enrolIcons(t, c, lang).then((a) => a.icons);
+    const key = `${userId}:${c.id}:${types.join()}`;
+    const now = Date.now();
+    const hit = this.icons.get(key);
+    if (hit && hit.until > now) return hit.icons;
+    if (this.icons.size > 10_000) for (const [k, v] of this.icons) if (v.until <= now) this.icons.delete(k);
+    const answer = this.enrolIcons(t, c, lang);
+    const icons = answer.then((a) => a.icons);
+    this.icons.set(key, { until: now + ICONS_MS, icons });
+    answer.then((a) => a.partial && this.icons.get(key)?.icons === icons && this.icons.delete(key), () => this.icons.get(key)?.icons === icons && this.icons.delete(key));
+    return icons;
   }
 
   /** The price rows per course, as the app's card shows them: none at all when Odoo fails (APP course-prices.ts). */

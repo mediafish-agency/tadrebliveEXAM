@@ -27,6 +27,8 @@ export const MOODLE_CALLS = [
   'enrol_self_get_instance_info', 'enrol_guest_get_instance_info',
   // the course page (APP course/pages/course-summary getCourseData)
   'core_enrol_get_course_enrolment_methods',
+  // the enrolled course (APP course/pages/index, pages/contents, components/purchase-options guessIsTeacher, course-format logView)
+  'core_course_get_contents', 'core_course_get_user_administration_options', 'core_course_view_course',
 ] as const;
 export type MoodleCall = (typeof MOODLE_CALLS)[number];
 
