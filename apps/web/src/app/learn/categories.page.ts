@@ -36,11 +36,11 @@ import { colorOf, type LearnPage } from './learn';
             {{ 'learn.show_only_enrolled' | transloco }}
           </label>
         </div>
-        @if (p?.category?.description; as d) { <div class="description" [innerHTML]="d"></div> }
+        @if (p?.category?.description; as d) { <div class="description exam-rich" [innerHTML]="d"></div> }
       </div>
 
       @if (page.isLoading()) {
-        <tui-loader size="l" class="state" [attr.aria-label]="'account.loading' | transloco" />
+        <div class="state" role="status"><tui-loader size="l" /><span class="sr-only">{{ 'account.loading' | transloco }}</span></div>
       } @else if (failed()) {
         <div class="state" role="alert">
           <p class="exam-error">{{ 'learn.error_load' | transloco }}</p>
@@ -57,7 +57,7 @@ import { colorOf, type LearnPage } from './learn';
             <h2>{{ 'learn.categories' | transloco }}</h2>
             <div class="tiles">
               @for (t of tiles(); track t.id) {
-                <a class="tile" [routerLink]="['/categories', t.id]" [queryParams]="mine()" [attr.aria-label]="t.name">
+                <a class="tile" [routerLink]="['/categories', t.id]" [queryParams]="mine()">
                   <div class="thumb" [style.background]="color(t.id)">
                     @if (t.image && !broken().has(t.id)) {
                       <img [src]="t.image" alt="" loading="lazy" (error)="hide(t.id)" />
@@ -83,7 +83,9 @@ import { colorOf, type LearnPage } from './learn';
           <section>
             <h2>{{ (onlyMine() ? 'learn.my_courses' : 'learn.courses') | transloco }}</h2>
             <div class="courses">
-              @for (c of courses(); track c.id) { <exam-course-card [course]="c" /> }
+              @for (c of courses(); track c.id) {
+                <a class="course-link" [routerLink]="['/courses', c.id]"><exam-course-card [course]="c" /></a>
+              }
             </div>
           </section>
         }
@@ -98,12 +100,12 @@ import { colorOf, type LearnPage } from './learn';
     h1 { margin: 0; font: 600 1.5rem/1.35 var(--tui-typography-family-display); }
     .only { display: inline-flex; gap: .5rem; align-items: center; font-size: .875rem; cursor: pointer; }
     .description { color: var(--tui-text-secondary); font-size: .9375rem; }
-    .description :is(img, video) { max-inline-size: 100%; block-size: auto; }
     h2 { margin: 0 0 .75rem; font: 600 1.125rem/1.4 var(--tui-typography-family-display); }
     .tiles { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
     .courses { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
     .tile { overflow: hidden; border-radius: var(--tui-radius-l); background: var(--tui-background-base); color: inherit; text-decoration: none; box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 6%); }
-    .tile:focus-visible { outline: 2px solid var(--tui-border-focus); outline-offset: 2px; }
+    .tile:focus-visible, .course-link:focus-visible { outline: 2px solid var(--tui-border-focus); outline-offset: 2px; }
+    .course-link { display: block; border-radius: var(--tui-radius-l); color: inherit; text-decoration: none; }
     /* APP categories.scss .core-category-thumb: 16:9, the image or the colour with a folder */
     .thumb { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; color: #fff; font-size: 2.5rem; }
     .thumb img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; }

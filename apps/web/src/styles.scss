@@ -40,5 +40,8 @@ body { background: var(--tui-background-base-alt); color: var(--tui-text-primary
 .exam-form { display: grid; gap: 1rem; }
 .exam-warn { padding: 0.75rem; border-radius: var(--tui-radius-m); background: var(--tui-status-warning-pale); font-size: 0.875rem; }
 .exam-error { color: var(--tui-text-negative); font-size: 0.875rem; }
+/* Moodle's HTML shown with [innerHTML]: a component's emulated styles cannot reach inside it */
+.exam-rich { overflow-wrap: anywhere; }
+.exam-rich :is(img, video, iframe) { max-inline-size: 100%; block-size: auto; }
 .exam-ok { color: var(--tui-text-positive); font-size: 0.875rem; }
 [dir='ltr'].exam-ltr, .exam-ltr { direction: ltr; unicode-bidi: isolate; }

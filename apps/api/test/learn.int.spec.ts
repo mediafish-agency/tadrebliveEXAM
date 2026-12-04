@@ -2,7 +2,8 @@
  * The student area's catalog by Moodle category (S1) over HTTP, against fake Odoo and Moodle servers: the app's calls
  * with the session's token; only the chosen courses and the branches that hold one (D1); Moodle's order; price rows
  * from Odoo for the session's moodle_user_id, in chunks of 200, and none (still 200) when Odoo fails; 404 for any other
- * category; a chosen course deleted in Moodle costs only itself; invalidtoken ends the session. The chosen set is stubbed (CatalogService.offeredIds is tested in
+ * category; a chosen course deleted in Moodle costs only itself; invalidtoken ends the session. The course page (S3):
+ * the app's summary calls, best effort where the app ignores errors, the pricing cards from get_course_subscription_info. The chosen set is stubbed (CatalogService.offeredIds is tested in
  * catalog.int.spec): other files change web_course in parallel. Skipped when the database is not running.
  */
 import { createServer, type Server } from 'node:http';
@@ -40,8 +41,14 @@ const BULK = Array.from({ length: 201 }, (_, i) => course(1000 + i, 40, i));
  */
 const COURSES = [
   { ...course(101, 11, 5), courseimage: 'data:image/svg+xml;base64,AAAA' }, // Moodle 4.1's embedded pattern: the app ignores it
-  course(102, 30, 2),
-  { ...course(103, 30), courseimage: 'https://m.test/pluginfile.php/1/course/generated/course.svg', overviewfiles: [] },
+  {
+    ...course(102, 30, 2),
+    summary: '<p>About <img src="https://m.test/webservice/pluginfile.php/1/course/summary/s.png"></p>',
+    contacts: [{ id: 5, fullname: 'T. Teacher' }, { id: 6, fullname: 'Other Teacher' }],
+    customfields: [{ type: 'text', value: 'Arabic', valueraw: 'Arabic', name: 'Language', shortname: 'lang' }, { type: 'text', value: '', valueraw: '', name: 'Empty', shortname: 'empty' }],
+    enrollmentmethods: ['manual'],
+  },
+  { ...course(103, 30), courseimage: 'https://m.test/pluginfile.php/1/course/generated/course.svg', overviewfiles: [], enrollmentmethods: ['self', 'fee'] },
   { ...course(104, 30, 1), startdate: 1_700_000_000 },
   course(106, 20, 1),
   ...BULK,
@@ -52,9 +59,31 @@ let offered = [101, 102, 103, 104, 105, ...BULK.map((c) => c.id)];
 const ws: { fn: string; form: URLSearchParams }[] = [];
 const odoo: Body[] = [];
 let tokenRevoked = false;
-let odooMode: 'up' | 'down' | 'refuse' = 'up';
+let odooMode: 'up' | 'down' | 'refuse' | 'odd' = 'up';
 let coursesRefused = false;
+/** the course page's best-effort Moodle calls fail */
+let extrasFail = false;
+/** core_enrol_get_course_enrolment_methods per course (MDL enrol/externallib.php get_course_enrolment_methods) */
+let methods: Record<number, { id?: number; type: string; status: unknown }[]> = {};
+/** enrol_self_get_instance_info by instance: Moodle sends enrolpassword only when a key is set (MDL enrol/self/externallib.php) */
+let selfInfo: Record<number, { enrolpassword?: string } | 'refused'> = {};
 const PRICE = { online_amount: 100, tax_amount: 14, total_amount: 114, currency_symbol: 'ج.م', currency_code: 'EGP', group_id: 4, group_name: 'Sat' };
+
+/** get_course_subscription_info as Odoo answers it (mf_course_subscription_call_handler.py _cs_build_response) */
+const SUB = {
+  enable_online_subscriptions: true, can_subscribe_online: true, show_price: false, price: null, available_prices: [PRICE],
+  show_fees_collection: true,
+  fees_collection_prices: [{ group_id: 4, group_name: 'Sat', amount: 50, tax_amount: 7, total_amount: 57, currency_symbol: 'ج.م', currency_code: 'EGP' }],
+  show_course_bundles: true,
+  course_bundles: [{
+    id: 3, name: 'Grade 12', teacher_name: '', total_courses: 2, course_names: ['Course 102', 'Course 103'], amount_total: 500, vat_amount: 70,
+    price_in_vat_amount: 570, discount_amount_total: 400, discount_vat_amount: 56, discount_price_in_vat_amount: 456, discount_amount: 114,
+    currency_symbol: 'ج.م', currency_code: 'EGP',
+  }],
+  message: 'Online subscription is available. You can also pay the fees collection at the centre.', message_key: 'subscription_or_fees',
+  course: { id: 900, moodle_course_id: 102, name: 'Course 102' }, group_id: false, need_fees_collections: false, online_fees_collections: true,
+  fees_collection_paid: false,
+};
 
 const MOODLE_WS: Record<string, (f: URLSearchParams) => unknown> = {
   core_course_get_categories: (f) => {
@@ -65,6 +94,8 @@ const MOODLE_WS: Record<string, (f: URLSearchParams) => unknown> = {
     return key === 'id' && top ? TREE.filter((c) => c === top || c.path.startsWith(`${top.path}/`)) : [];
   },
   core_course_get_courses_by_field: (f) => {
+    // one course: none when it is hidden or deleted (MDL course/externallib.php get_courses_by_field)
+    if (f.get('field') === 'id') return { courses: COURSES.filter((c) => c.id === Number(f.get('value'))), warnings: [] };
     const ids = (f.get('value') ?? '').split(',').map(Number);
     if (f.get('field') !== 'ids') return { exception: 'x', errorcode: 'unexpected' };
     if (coursesRefused) return { exception: 'invalid_parameter_exception', errorcode: 'invalidparameter', message: 'x' };
@@ -73,7 +104,21 @@ const MOODLE_WS: Record<string, (f: URLSearchParams) => unknown> = {
     return { courses: COURSES.filter((c) => ids.includes(c.id)), warnings: [] };
   },
   core_enrol_get_users_courses: (f) =>
-    f.get('userid') === '77' && f.get('returnusercount') === '0' ? [{ id: 104, fullname: 'Course 104', progress: 40.5, completionusertracked: true, hidden: true }] : [],
+    f.get('userid') === '77' && f.get('returnusercount') === '0'
+      ? [{ id: 104, fullname: 'Course 104', progress: 40.5, completionusertracked: true, hidden: true, isfavourite: true, startdate: 1_700_000_000, enddate: 1_800_000_000 }]
+      : [],
+  core_enrol_get_course_enrolment_methods: (f) => (extrasFail ? { exception: 'x', errorcode: 'nopermissions' } : methods[Number(f.get('courseid'))] ?? []),
+  enrol_self_get_instance_info: (f) => {
+    const info = selfInfo[Number(f.get('instanceid'))];
+    return info === 'refused' || !info ? { exception: 'x', errorcode: 'invalidrecord' } : { id: Number(f.get('instanceid')), courseid: 103, type: 'self', name: 'Self', status: '0', ...info };
+  },
+  enrol_guest_get_instance_info: (f) =>
+    ({ instanceinfo: { id: Number(f.get('instanceid')), courseid: 103, type: 'guest', name: 'Guest', status: true, passwordrequired: f.get('instanceid') === '9' }, warnings: [] }),
+  // only a user the student may see comes back (MDL user/externallib.php get_users_by_field)
+  core_user_get_users_by_field: (f) =>
+    extrasFail
+      ? { exception: 'x', errorcode: 'nopermissions' }
+      : [...f.entries()].filter(([k, v]) => k.startsWith('values[') && v === '5').map(() => ({ id: 5, fullname: 'T. Teacher', profileimageurl: 'https://m.test/webservice/pluginfile.php/9/user/icon/boost/f1?rev=3' })),
 };
 
 const upstream: Server = createServer((req, res) => {
@@ -86,6 +131,12 @@ const upstream: Server = createServer((req, res) => {
       const ok = (b: Body) => send({ jsonrpc: '2.0', result: { code: 200, status: 'success', ...b } });
       if (callname === 'device_id') return ok({ data: { deviceToken: 'dev-1' } });
       if (callname === 'resolve_moodle_credentials') return ok(CREDS);
+      if (callname === 'get_course_subscription_info') {
+        odoo.push({ callname, ...data });
+        if (odooMode === 'down') return res.writeHead(502).end();
+        if (odooMode === 'refuse') return send({ jsonrpc: '2.0', result: { code: 404, status: 'error', error_key: 'invalid_course', message: 'x' } });
+        return ok({ message: SUB.message, data: odooMode === 'odd' ? { ...SUB, available_prices: 'x' } : SUB });
+      }
       if (callname !== 'get_courses_subscription_info') return res.writeHead(500).end();
       odoo.push(data);
       if (odooMode === 'down') return res.writeHead(502).end();
@@ -140,6 +191,9 @@ beforeEach(() => {
   tokenRevoked = false;
   odooMode = 'up';
   coursesRefused = false;
+  extrasFail = false;
+  methods = {};
+  selfInfo = {};
   offered = [101, 102, 103, 104, 105, ...BULK.map((c) => c.id)];
 });
 
@@ -208,10 +262,13 @@ describe('learn: categories', () => {
     expect(courses.map((c) => c['id'])).toEqual([104, 102, 103]); // sortorder 1, 2, then none
     expect(courses[1]).toEqual({
       id: 102, fullname: 'Course 102', displayname: 'Course 102', shortname: 'C102', category_name: 'Cat 30',
-      image: '/api/files/1/course/overviewfiles/0/o102.jpg', teachers: ['T. Teacher'], startdate: null, enrolled: false, progress: null, hidden: false,
+      image: '/api/files/1/course/overviewfiles/0/o102.jpg', teachers: ['T. Teacher', 'Other Teacher'], startdate: null, enrolled: false, progress: null, hidden: false,
+      favourite: false, enrol_icons: ['locked'], // manual only: the lock
       prices: [{ group_id: 4, group_name: 'Sat', total_amount: 114, currency_symbol: 'ج.م' }],
     });
-    expect(courses[0]).toMatchObject({ id: 104, startdate: 1_700_000_000, enrolled: true, progress: 40.5, hidden: true, prices: [] });
+    expect(courses[0]).toMatchObject({ id: 104, startdate: 1_700_000_000, enrolled: true, progress: 40.5, hidden: true, favourite: true, enrol_icons: [], prices: [] });
+    // self without an active instance adds nothing; fee is "Other enrolments"
+    expect(courses[2]!['enrol_icons']).toEqual(['browser']);
     expect(courses[2]!['image']).toBe('/api/files/1/course/generated/course.svg');
     expect(courses.map((c) => [c['enrolled'], (c['prices'] as unknown[]).length])).toEqual([[true, 0], [false, 1], [false, 0]]);
     // the student is the session's, whatever the query says; enrolled courses are not priced
@@ -257,11 +314,43 @@ describe('learn: categories', () => {
     expect(ws.filter((c) => c.fn === 'core_course_get_courses_by_field')).toHaveLength(1);
   });
 
+  it("a card's enrolment icons, as the app's getEnrolmentIcons: self open or with a key, guest, other enrolments", async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = await student();
+    const icons = async () => ((await b.get('/api/learn/categories/30')).json['courses'] as Body[]).find((c) => c['id'] === 103)!['enrol_icons'];
+    // two active self instances, one with a key; a disabled one is not asked about
+    methods = { 103: [{ id: 1, type: 'self', status: '1' }, { id: 2, type: 'self', status: 1 }, { id: 3, type: 'self', status: '0' }] };
+    selfInfo = { 1: {}, 2: { enrolpassword: 'Enrolment key' }, 3: {} };
+    expect(await icons()).toEqual(['self', 'self_key', 'browser']);
+    expect(ws.filter((c) => c.fn === 'enrol_self_get_instance_info').map((c) => c.form.get('instanceid')).sort()).toEqual(['1', '2']);
+    // an instance Moodle refuses adds nothing; the page still answers
+    selfInfo = { 1: 'refused', 2: { enrolpassword: 'Enrolment key' } };
+    expect(await icons()).toEqual(['self_key', 'browser']);
+
+    const c103 = COURSES.find((c) => c.id === 103) as { enrollmentmethods: string[] };
+    try {
+      // guest: the first active instance tells; with self and nothing else
+      c103.enrollmentmethods = ['guest', 'self'];
+      methods = { 103: [{ id: 8, type: 'guest', status: false }, { id: 9, type: 'guest', status: true }, { id: 10, type: 'guest', status: true }] };
+      expect(await icons()).toEqual(['guest_key']);
+      methods = { 103: [{ id: 10, type: 'guest', status: true }] };
+      expect(await icons()).toEqual(['guest']);
+      // nothing the student can use: the lock
+      methods = {};
+      expect(await icons()).toEqual(['locked']);
+      extrasFail = true;
+      expect(await icons()).toEqual(['locked']);
+    } finally {
+      c103.enrollmentmethods = ['self', 'fee'];
+      extrasFail = false;
+    }
+  });
+
   it('?lang= is the language of Moodle and Odoo answers, the session\'s when absent', async (ctx) => {
     if (!dbUp) return ctx.skip();
     const b = await student();
     await b.get('/api/learn/categories/30?lang=en');
-    expect(ws.filter((c) => c.fn !== 'core_webservice_get_site_info').map((c) => c.form.get('moodlewssettinglang'))).toEqual(['en', 'en', 'en']);
+    expect(ws.filter((c) => c.fn !== 'core_webservice_get_site_info').map((c) => c.form.get('moodlewssettinglang'))).toEqual(['en', 'en', 'en', 'en']);
     expect(odoo.map((d) => d['lang'])).toEqual(['en_US']);
   });
 
@@ -293,5 +382,103 @@ describe('learn: categories', () => {
     // the session itself is gone, not only the browser's cookie
     expect(await (await fetch(`${base}/api/auth/me`, { headers: { cookie: old } })).json()).toEqual({ logged_in: false });
     expect((await b.get('/api/learn/categories')).json.code).toBe('login_required');
+  });
+});
+
+describe('learn: the course page', () => {
+  /** what the pricing cards show of SUB */
+  const CARDS = {
+    show_price: false, price: null, available_prices: [{ group_id: 4, group_name: 'Sat', total_amount: 114, currency_symbol: 'ج.م' }],
+    show_fees_collection: true, fees_collection_prices: [{ group_id: 4, group_name: 'Sat', total_amount: 57, currency_symbol: 'ج.م' }],
+    show_course_bundles: true,
+    course_bundles: [{ id: 3, name: 'Grade 12', total_courses: 2, course_names: ['Course 102', 'Course 103'], discount_price_in_vat_amount: 456, discount_amount: 114, currency_symbol: 'ج.م' }],
+    message_key: 'subscription_or_fees', message: SUB.message,
+  };
+
+  it("not enrolled: the app's summary, the teachers the student may see with their picture, the pricing cards", async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const r = await (await student()).get('/api/learn/courses/102?moodle_user_id=5');
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({
+      id: 102, fullname: 'Course 102', displayname: 'Course 102', shortname: 'C102', category_id: 30, category_name: 'Cat 30',
+      image: '/api/files/1/course/overviewfiles/0/o102.jpg',
+      summary: '<p>About <img src="/api/files/1/course/summary/s.png"></p>',
+      // Moodle's public information has no dates (MDL course/externallib.php get_course_public_information)
+      startdate: null, enddate: null, enrolled: false, progress: null,
+      teachers: [
+        { id: 5, fullname: 'T. Teacher', picture: '/api/files/9/user/icon/boost/f1?rev=3' },
+        { id: 6, fullname: 'Other Teacher', picture: null },
+      ],
+      customfields: [{ shortname: 'lang', type: 'text', name: 'Language', value: 'Arabic' }],
+      can_enrol: false,
+      subscription: CARDS,
+    });
+    expect(Object.fromEntries(form('core_course_get_courses_by_field')!)).toEqual({ field: 'id', value: '102', ...SETTINGS });
+    expect(Object.fromEntries(form('core_enrol_get_course_enrolment_methods')!)).toEqual({ courseid: '102', ...SETTINGS });
+    expect(Object.fromEntries(form('core_user_get_users_by_field')!)).toEqual({ field: 'id', 'values[0]': '5', 'values[1]': '6', ...SETTINGS });
+    expect(Object.fromEntries(form('core_enrol_get_users_courses')!)).toEqual({ userid: '77', returnusercount: '0', ...SETTINGS });
+    // the session's student, never the query's
+    expect(odoo).toEqual([{ callname: 'get_course_subscription_info', moodle_user_id: 77, moodle_course_id: 102, lang: 'ar_EG', schema_version: '1.0', platform: '', device_token: 'dev-1' }]);
+    expect(r.text).not.toContain('mtok-1');
+  });
+
+  it('enrolled: progress and the dates of the enrolment', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const r = await (await student()).get('/api/learn/courses/104');
+    expect(r.json).toMatchObject({ id: 104, enrolled: true, progress: 40.5, startdate: 1_700_000_000, enddate: 1_800_000_000 });
+  });
+
+  it('"Enrol me" as the app decides it: self or a browser method that is on (APP enrol-helper getEnrolmentsByType)', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = await student();
+    const canEnrol = async (m: { type: string; status: unknown }[]) => {
+      methods = { 103: m };
+      return (await b.get('/api/learn/courses/103')).json['can_enrol'];
+    };
+    expect(await canEnrol([{ type: 'self', status: 'true' }, { type: 'fee', status: true }])).toBe(true);
+    expect(await canEnrol([{ type: 'self', status: true }])).toBe(true);
+    // fee is in enrollmentmethods but not answered by the methods call: the app counts it as a browser enrolment
+    expect(await canEnrol([{ type: 'self', status: 'Self enrolment is disabled' }])).toBe(true);
+    expect(await canEnrol([{ type: 'self', status: false }, { type: 'fee', status: false }, { type: 'guest', status: true }])).toBe(false);
+    methods = { 102: [{ type: 'guest', status: true }] };
+    expect((await b.get('/api/learn/courses/102')).json['can_enrol']).toBe(false);
+  });
+
+  it('404 for a course not chosen, hidden in Moodle or unknown; the id and lang are checked', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = await student();
+    for (const id of [106, 105, 999]) expect((await b.get(`/api/learn/courses/${id}`)).json.code, String(id)).toBe('not_found');
+    expect(odoo).toEqual([]);
+    expect((await b.get('/api/learn/courses/abc')).json.code).toBe('validation');
+    expect((await b.get('/api/learn/courses/102?lang=fr')).json.code).toBe('validation');
+  });
+
+  it('still answers without what the app does without: enrolment methods, pictures, Odoo', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = await student();
+    extrasFail = true;
+    methods = { 103: [{ type: 'self', status: true }] };
+    const r = await b.get('/api/learn/courses/103');
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ id: 103, can_enrol: true }); // fee in enrollmentmethods still counts
+    extrasFail = false;
+    for (const mode of ['down', 'refuse', 'odd'] as const) {
+      odooMode = mode;
+      const x = await b.get('/api/learn/courses/102');
+      expect(x.status, mode).toBe(200);
+      expect(x.json['subscription'], mode).toBeNull();
+    }
+    extrasFail = true;
+    expect(((await b.get('/api/learn/courses/102')).json['teachers'] as Body[]).map((t) => t['picture'])).toEqual([null, null]);
+  });
+
+  it('?lang= reaches every Moodle call and Odoo; an expired token ends the session', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = await student();
+    await b.get('/api/learn/courses/102?lang=en');
+    expect(ws.filter((c) => c.fn !== 'core_webservice_get_site_info').map((c) => c.form.get('moodlewssettinglang'))).toEqual(['en', 'en', 'en', 'en']);
+    expect(odoo.map((d) => d['lang'])).toEqual(['en_US']);
+    tokenRevoked = true;
+    expect((await b.get('/api/learn/courses/102')).json.code).toBe('login_required');
   });
 });
