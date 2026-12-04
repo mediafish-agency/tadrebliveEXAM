@@ -1,8 +1,8 @@
 /**
  * The course page's own parts (03 D10, the owner's choice of 2026-12-03): every chosen, published course has a page at
- * /courses/<slug> — this header (category, title, summary, the "from" price, sign in to subscribe) and its JSON-LD
- * Course + Offer. A CMS page of kind `course` at the same address adds its sections under the header (api.ts). The
- * courses block lists them as cards (courseCard).
+ * /courses/<slug> — this header (category, linked to its category page (S6), title, summary, the "from" price, sign in
+ * to subscribe) and its JSON-LD Course + Offer. A CMS page of kind `course` at the same address adds its sections under
+ * the header (api.ts). The courses block lists them as cards (courseCard).
  */
 import { html, type SafeHtml } from './html.js';
 import { CHROME, t, tHtml } from './i18n.js';
@@ -26,7 +26,8 @@ export function courseHeader(ctx: RenderCtx, c: SiteCourseView): SafeHtml {
   ctx.h1 = true;
   const price = coursePrice(lang, c);
   return html`<section class="page-hero course-hero" aria-labelledby="page-title"><div class="wrap">${
-    c.category ? html`<p class="hero-eyebrow">${numText(c.category)}</p>` : ''}<h1 id="page-title">${numText(c.title)}</h1>${
+    c.category ? html`<p class="hero-eyebrow">${
+      c.category_id ? html`<a href="${hrefOf(ctx, `/categories/${c.category_id}`)}">${numText(c.category)}</a>` : numText(c.category)}</p>` : ''}<h1 id="page-title">${numText(c.title)}</h1>${
     c.summary ? html`<p>${numText(c.summary)}</p>` : ''}<p class="course-price">${price}</p><div class="hero-cta">${
     button(ctx, { label: CHROME.courseCta, href: SIGN_IN }, 'primary')}</div></div></section>`;
 }

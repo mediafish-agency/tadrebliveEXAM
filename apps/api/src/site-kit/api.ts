@@ -1,29 +1,31 @@
-// Copied from ECMS Pro apps/api/src/site-kit/api.ts (commit 22554e87), changed: exam (03 D10): no plans, settings, posts or campaign keys; the site key is cms/site-key.ts; renderCoursePage(); the courses for the courses block.
+// Copied from ECMS Pro apps/api/src/site-kit/api.ts (commit 22554e87), changed: exam (03 D10): no plans, settings, posts or campaign keys; the site key is cms/site-key.ts; renderCoursePage(); the courses for the courses block; renderCategoryPage() (S6).
 /**
  * The site-kit SEAM: the only entry points of the public-site renderer. The site server (apps/api/src/site) renders
- * published pages with renderPlatformPage() and the built-in 404 / 500 with renderPlatformView(); the draft preview
- * renders the draft with renderPreviewDocument(). The same input renders the same HTML in both, so the preview matches
- * production. Pure, like the rest of site-kit: no Nest, no DB, no env, no I/O — the caller loads the data (the site
- * server: published rows; the preview: the draft) and passes it in.
+ * published pages with renderPlatformPage(), the course and category pages with renderCoursePage() and
+ * renderCategoryPage(), and the built-in 404 / 500 with renderPlatformView(); the draft preview renders the draft with
+ * renderPreviewDocument(). The same input renders the same HTML in both, so the preview matches production. Pure,
+ * like the rest of site-kit: no Nest, no DB, no env, no I/O — the caller loads the data (the site server: published
+ * rows; the preview: the draft) and passes it in.
  */
 import type { Lang } from '@exam/shared';
 import { composeSections, pageHeroFor } from './blocks/index.js';
+import { categoryMain } from './category.js';
 import { PRODUCT_NAME, type RenderCtx } from './context.js';
 import { courseHeader, courseJsonLd } from './course.js';
 import { buildCsp, type SiteCspMode } from './csp.js';
 import { html } from './html.js';
-import { tl } from './i18n.js';
+import { t, tl } from './i18n.js';
 import { organization, website } from './jsonld.js';
 import { renderDocument } from './layout.js';
 import { PAGE_KIND_TYPES } from './page-types.js';
 import { sitePagePath } from './paths.js';
 import { pageComplete, type HeadSeo } from './seo.js';
-import type { SiteAssetUrls, SiteCourseView, SiteGlobalsView, SiteMediaView, SitePageView } from './types.js';
+import type { SiteAssetUrls, SiteCategoryView, SiteCourseView, SiteGlobalsView, SiteMediaView, SitePageView } from './types.js';
 import { langPath } from './url.js';
 import { renderView, type SiteView } from './views.js';
 
 export type { SiteCspMode } from './csp.js';
-export type { SiteAssetUrls, SiteCourseView, SiteGlobalsView, SiteMediaView, SitePageView } from './types.js';
+export type { SiteAssetUrls, SiteCategoryView, SiteCourseView, SiteGlobalsView, SiteMediaView, SitePageView } from './types.js';
 export type { SiteView } from './views.js';
 /** The public path of a CMS page (the preview's `path`). */
 export { sitePagePath } from './paths.js';
@@ -70,6 +72,9 @@ export interface PreviewRenderInput extends SiteRenderBase {
  * `course` at that address when there is one (its sections under the course header, its SEO texts first).
  */
 export type CourseRenderInput = (Omit<PlatformRenderInput, 'page'> | Omit<PreviewRenderInput, 'page'>) & { course: SiteCourseView; page: SitePageView | null };
+
+/** A category page (/categories, /categories/<id>, S6): the BFF's category tree, and the category shown (null = the root). */
+export type CategoryRenderInput = Omit<PlatformRenderInput, 'page'> & { categories: readonly SiteCategoryView[]; category: SiteCategoryView | null };
 
 /** The site server: one of the site's own views (the built-in 404 / 500). */
 export interface PlatformViewRenderInput extends Omit<SiteRenderBase, 'page'> {
@@ -123,6 +128,20 @@ export function renderCoursePage(input: CourseRenderInput): RenderResult {
     ctx, seo, main: html`${header}${composed.html}`, pageType: 'course', assets: input.assets, otherLangPath: langPath(path, other), jsonLd: [courseJsonLd(ctx, c, description)],
   });
   return finish(input, ctx, doc, 200, noindex, composed.skipped);
+}
+
+/** Render a category page: offered in both languages, as the course pages (the tree is the same in both). */
+export function renderCategoryPage(input: CategoryRenderInput): RenderResult {
+  const { category: c, lang } = input;
+  const ctx = contextOf(input, null);
+  const path = c ? `/categories/${c.id}` : '/categories';
+  const other: Lang = lang === 'ar' ? 'en' : 'ar';
+  const seo: HeadSeo = {
+    title: c?.name ?? t('categories', lang), description: c?.description ?? '', path: input.path, alternates: { ar: langPath(path, 'ar'), en: langPath(path, 'en') },
+    ogType: 'website', ogImageMediaId: null, noindex: false,
+  };
+  const doc = renderDocument({ ctx, seo, main: categoryMain(ctx, input.categories, c), pageType: 'page', assets: input.assets, otherLangPath: langPath(path, other) });
+  return finish(input, ctx, doc, 200, false, []);
 }
 
 /** Render one of the site's own views (the built-in 404 / 500). */

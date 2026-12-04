@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/api/test/site/server.spec.ts (commit 22554e87), changed: exam (03 D10): one host, CMS pages only (no blog, help, /signin, redirects, center hosts or limits); exam's env and site key; the course pages.
+// Copied from ECMS Pro apps/api/test/site/server.spec.ts (commit 22554e87), changed: exam (03 D10): one host, CMS pages only (no blog, help, /signin, redirects, center hosts or limits); exam's env and site key; the course pages; the category pages (S6).
 /**
  * The site server's HTTP handler (src/site/server.ts) over an in-memory snapshot source: GET / HEAD only,
  * `X-ECMS-Renderer` on every answer, real statuses, trailing slashes, the HTML LRU key rules (the query never grows it),
@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Lang } from '@exam/shared';
 import { isValidSiteKey, siteKeyFrom } from '../../src/cms/site-key.js';
-import { renderPlatformPage } from '../../src/site-kit/api.js';
+import { renderCategoryPage, renderPlatformPage } from '../../src/site-kit/api.js';
 import { fontUrl, type WebAssets } from '../../src/site/assets.js';
 import { HtmlCache, etagMatches, weakEtag } from '../../src/site/cache.js';
 import type { SiteCatalogAnswer } from '../../src/site/catalog.js';
@@ -51,14 +51,24 @@ class MemorySource implements SiteSource {
   async load() { this.loads++; return data(this.epochNow); }
 }
 
-/** The BFF's catalog as exam-site sees it (src/site/catalog.ts): two chosen courses, one without a price yet. */
+/**
+ * The BFF's catalog as exam-site sees it (src/site/catalog.ts): two chosen courses, one without a price yet; and their
+ * category tree (S6): 1 «العلوم &» (no course of its own) > 2 «فيزياء 12» (physics-1), and 3 «كيمياء» (chem).
+ */
 const catalog = {
   down: false,
   at: 1,
+  /** false: an Odoo without S6 (no tree) */
+  tree: true,
   async courses(lang: Lang): Promise<SiteCatalogAnswer | null> {
-    const c = (slug: string, from: { amount: number; currency_code: string } | null) =>
-      ({ slug, title: lang === 'ar' ? `فيزياء ${slug}` : `Physics ${slug}`, summary: `ملخص ${this.at}`, category: 'Science', from });
-    return this.down ? null : { at: this.at, courses: [c('physics-1', { amount: 1500, currency_code: 'EGP' }), c('chem', null)] };
+    const c = (slug: string, from: { amount: number; currency_code: string } | null, category_id: number | null) =>
+      ({ slug, title: lang === 'ar' ? `فيزياء ${slug}` : `Physics ${slug}`, summary: `ملخص ${this.at}`, category: 'Science', category_id: this.tree ? category_id : null, from });
+    const categories = [
+      { id: 1, parent: 0, name: lang === 'ar' ? 'العلوم &' : 'Science &', description: lang === 'ar' ? 'كل المواد العلمية' : 'Every science subject', courses: [] },
+      { id: 2, parent: 1, name: lang === 'ar' ? 'فيزياء 12' : 'Physics 12', description: '', courses: ['physics-1'] },
+      { id: 3, parent: 0, name: lang === 'ar' ? 'كيمياء' : 'Chemistry', description: '', courses: ['chem'] },
+    ];
+    return this.down ? null : { at: this.at, courses: [c('physics-1', { amount: 1500, currency_code: 'EGP' }, 2), c('chem', null, null)], categories: this.tree ? categories : [] };
   },
 };
 
@@ -174,6 +184,8 @@ describe('the site server routes', () => {
     expect(sm.body).toContain(`<loc>${ORIGIN}/courses/physics-1</loc><xhtml:link`);
     expect(sm.body).toContain(`<loc>${ORIGIN}/en/courses/chem</loc>`);
     expect(sm.body.split(`<loc>${ORIGIN}/courses/physics-1</loc>`)).toHaveLength(2);
+    // the category pages (S6): the root and each category of the tree, both languages
+    for (const p of ['/categories', '/categories/1', '/en/categories/2', '/en/categories/3']) expect(sm.body).toContain(`<loc>${ORIGIN}${p}</loc>`);
     expect((await call('/.well-known/security.txt')).body).toContain(`Contact: ${ORIGIN}/contact`);
   });
 
@@ -254,6 +266,107 @@ describe('course pages /courses/<slug>', () => {
     } finally {
       catalog.down = false;
     }
+  });
+});
+
+describe('category pages /categories[/<id>] (S6)', () => {
+  const h1 = (body: string) => /<h1 id="page-title">([\s\S]*?)<\/h1>/.exec(body)?.[1];
+
+  it('/categories: the top-level tiles (h2 under the page\'s h1), linked in each language, both languages offered', async () => {
+    const r = await call('/categories');
+    expect(r.status).toBe(200);
+    expect(r.headers['cache-control']).toBe('public, max-age=0, must-revalidate');
+    expect(r.body.match(/<h1[\s>]/g)).toHaveLength(1);
+    expect(h1(r.body)).toBe('تصنيفات الكورسات');
+    expect(r.body).toContain('<h2><span class="ico" aria-hidden="true">');
+    expect(r.body).toContain('<a href="/categories/1">العلوم &amp;</a></h2>');
+    expect(r.body).toContain('<a href="/categories/3">كيمياء</a></h2><p><span class="tag">عدد الكورسات: <bdi dir="ltr">1</bdi></span></p>');
+    expect(r.body).not.toContain('href="/categories/2"'); // not a top-level category
+    expect(r.body).not.toContain('course-price'); // no course cards while there are tiles
+    expect(r.body).toContain(`<link rel="canonical" href="${ORIGIN}/categories">`);
+    expect(r.body).toContain(`<link rel="alternate" hreflang="en" href="${ORIGIN}/en/categories">`);
+    const en = await call('/en/categories');
+    expect(en.status).toBe(200);
+    expect(en.body).toContain('<html lang="en" dir="ltr">');
+    expect(h1(en.body)).toBe('Course categories');
+    expect(en.body).toContain('<a href="/en/categories/1">Science &amp;</a>');
+  });
+
+  it('/categories/<id>: the crumbs up to the root, its name and description, its subcategories, then its own courses', async () => {
+    const one = await call('/categories/1');
+    expect(one.status).toBe(200);
+    expect(one.body).toContain('<nav class="crumbs" aria-label="مسار التنقل"><ol><li><a href="/categories">تصنيفات الكورسات</a></li></ol></nav>');
+    expect(h1(one.body)).toBe('العلوم &amp;'); // escaped once
+    expect(one.body).toContain('<p>كل المواد العلمية</p>');
+    expect(one.body).toContain('<h3><span class="ico" aria-hidden="true">');
+    expect(one.body).toContain('<a href="/categories/2">فيزياء <bdi dir="ltr">12</bdi></a></h3><p><span class="tag">عدد الكورسات: <bdi dir="ltr">1</bdi></span></p>');
+    expect(one.body).not.toContain('course-price'); // no course of its own
+    const two = await call('/categories/2');
+    expect(two.body).toContain('<ol><li><a href="/categories">تصنيفات الكورسات</a></li><li><a href="/categories/1">العلوم &amp;</a></li></ol>');
+    expect(h1(two.body)).toBe('فيزياء <bdi dir="ltr">12</bdi>');
+    expect(two.body).toContain('<h3><a href="/courses/physics-1">');
+    expect(two.body).not.toContain('course-cat'); // the title already names the category
+    expect(two.body.match(/class="group card course-card"/g)).toHaveLength(1);
+    expect((await call('/en/categories/2')).body).toContain('<li><a href="/en/categories/1">Science &amp;</a></li>');
+  });
+
+  it('an id outside the tree, or not a plain id, is a 404, never cached', async () => {
+    const before = html.size;
+    for (const p of ['/categories/99', '/en/categories/99', '/categories/abc', '/categories/05', '/categories/0', '/categories/2/x']) {
+      const r = await call(p);
+      expect(r.status, p).toBe(404);
+      expect(r.headers['cache-control'], p).toBe('no-store');
+    }
+    expect(html.size).toBe(before);
+  });
+
+  it('follows the catalog: a new answer renders anew, none at all is a 503; HEAD, 304 and the trailing slash as any page', async () => {
+    const a = await call('/categories/2');
+    const at = catalog.at;
+    catalog.at = 3;
+    try {
+      expect((await call('/categories/2')).body).toContain('ملخص <bdi dir="ltr">3</bdi>');
+      catalog.down = true;
+      const r = await call('/categories');
+      expect(r.status).toBe(503);
+      expect(r.headers['retry-after']).toBe('30');
+      expect(r.headers['cache-control']).toBe('no-store');
+    } finally {
+      catalog.down = false;
+      catalog.at = at;
+    }
+    expect((await call('/categories/2', { headers: { 'If-None-Match': a.headers['etag']! } })).status).toBe(304);
+    const head = await call('/categories', { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.body).toBe('');
+    const slash = await call('/categories/');
+    expect(slash.status).toBe(301);
+    expect(slash.headers['location']).toBe('/categories');
+  });
+
+  it('without a tree (an Odoo without S6) the root lists every course; with no course at all, the empty text', async () => {
+    const at = catalog.at;
+    catalog.tree = false;
+    catalog.at = 4;
+    try {
+      const r = await call('/categories');
+      expect(r.status).toBe(200);
+      expect(r.body.match(/class="group card course-card"/g)).toHaveLength(2);
+      expect(r.body).not.toContain('section-empty');
+      expect((await call('/categories/1')).status).toBe(404);
+      expect((await call('/courses/physics-1')).body).toContain('<p class="hero-eyebrow">Science</p>');
+    } finally {
+      catalog.tree = true;
+      catalog.at = at;
+    }
+    const empty = renderCategoryPage({ lang: 'ar', path: '/categories', origin: ORIGIN, globals: store.snapshot!.globals, media: new Map(), courses: [], categories: [], category: null, preview: false, csp: 'site' });
+    expect(empty.html).toContain('<p class="section-empty">لا توجد كورسات حاليًا.</p>');
+  });
+
+  it('a course page links its category from the eyebrow; a course outside the tree keeps the plain text', async () => {
+    expect((await call('/courses/physics-1')).body).toContain('<p class="hero-eyebrow"><a href="/categories/2">Science</a></p>');
+    expect((await call('/en/courses/physics-1')).body).toContain('<p class="hero-eyebrow"><a href="/en/categories/2">Science</a></p>');
+    expect((await call('/courses/chem')).body).toContain('<p class="hero-eyebrow">Science</p>');
   });
 });
 

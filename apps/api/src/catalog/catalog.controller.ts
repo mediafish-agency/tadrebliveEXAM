@@ -1,7 +1,7 @@
 /**
- * The course offer (03 D4). Public: `GET /api/catalog`, what the website shows before login. Admin
- * (admin.exam.tadreb.live, AdminGuard): see Odoo's sellable courses next to the chosen ones, choose, edit, remove,
- * reorder. Every admin write is audited.
+ * The course offer (03 D4). Public: `GET /api/catalog`, what the website shows before login (the courses and, S6, their
+ * category tree). Admin (admin.exam.tadreb.live, AdminGuard): see Odoo's sellable courses next to the chosen ones,
+ * choose, edit, remove, reorder. Every admin write is audited.
  */
 import { Body, Controller, Delete, Get, HttpCode, Param, Put, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
@@ -32,7 +32,7 @@ export class CatalogController {
 
   @Get('api/catalog')
   async list(@Query(new ZodPipe(LangQuery)) q: z.infer<typeof LangQuery>) {
-    return { courses: await this.catalog.publicCourses(q.lang) };
+    return this.catalog.publicCatalog(q.lang);
   }
 
   /** Odoo's sellable courses now (never the 60 s cache) and the chosen ones in order, flagged when Odoo dropped them. */

@@ -1,4 +1,4 @@
-// Copied from ECMS Pro apps/web/src/site/_pages.scss (commit 22554e87), changed: no pricing, forms, consent, blog or help; the two mock-screen rules exam's frames need; the course cards and price.
+// Copied from ECMS Pro apps/web/src/site/_pages.scss (commit 22554e87), changed: no pricing, forms, consent, blog or help; the two mock-screen rules exam's frames need; the course cards and price; the category breadcrumb.
 // The rest of the public site (ECMS Pro docs/DESIGN.md §9): the page-level rules of the M1.1 mocks and everything the
 // catalog needs beyond them: the other block layouts, rich text, the system pages, the preview's flagged sections.
 // Same tokens and rules as _signal-pro.scss: logical properties only, red only for the primary CTA and the chevron.
@@ -94,6 +94,10 @@
 .course-price { font-weight: 600; color: var(--sp-text); }
 .page-hero .wrap > p.course-price { color: var(--sp-text); font-size: var(--sp-fs-title); }
 .section-empty { color: var(--sp-text-2); }
+// the breadcrumb above a category's title (site-kit/category.ts crumbs); '/' reads the same in both directions, and the
+// second `content` gives it empty alt text where that is supported
+.crumbs ol { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; font-size: var(--sp-fs-small); color: var(--sp-text-2); }
+.crumbs li + li::before { content: '/'; content: '/' / ''; margin-inline-end: var(--sp-2); }
 @media (max-width: 960px) { .groups, .groups.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .groups, .groups.cols-2, .groups.cols-4 { grid-template-columns: minmax(0, 1fr); } }
 

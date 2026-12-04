@@ -189,8 +189,9 @@ describe('publish validation', () => {
     rich.anchor = 'faq';
     (s.data as { primary: { href: string } }).primary.href = '/learn/register?from=home';
     expect(pageIssues(doc(s), page, ctx()).filter((i) => i.sectionId === 'hero01')).toEqual([{ sectionId: 'hero01', path: 'secondary', lang: null, code: 'link_broken' }]);
-    for (const href of ['/', '/en', '/pricing/', '/en/pricing#top', '/learn', '/learn/login', '/en/courses/physics', '/robots.txt', '/sitemap.xml']) expect(internalLinkOk(href, ctx()), href).toBe(true);
-    for (const href of ['/nothing', '/en/nothing', '/files/p/ab/missing-640.webp', '/courses/chemistry', '/admin/login', '/blog']) expect(internalLinkOk(href, ctx()), href).toBe(false);
+    for (const href of ['/', '/en', '/pricing/', '/en/pricing#top', '/learn', '/learn/login', '/en/courses/physics', '/robots.txt', '/sitemap.xml', '/categories', '/en/categories']) expect(internalLinkOk(href, ctx()), href).toBe(true);
+    // a category's id lives in Odoo: its link cannot be checked, so it is refused (S6)
+    for (const href of ['/nothing', '/en/nothing', '/files/p/ab/missing-640.webp', '/courses/chemistry', '/admin/login', '/blog', '/categories/5']) expect(internalLinkOk(href, ctx()), href).toBe(false);
   });
 
   it('requires the self-hosted poster of a video facade', () => {
@@ -224,11 +225,11 @@ describe('page paths', () => {
     expect(stripLangPrefix('/en')).toBe('/');
   });
 
-  it('never lets a page over the SPA, the BFF, uploaded files, the course pages or /en', () => {
+  it('never lets a page over the SPA, the BFF, uploaded files, the course and category pages or /en', () => {
     for (const [kind, slug] of [['standard', 'pricing'], ['standard', 'legal/terms'], ['standard', 'courses'], ['landing', 'p/ramadan'], ['about', 'about'], ['home', 'anything'], ['system_404', 'not-found']] as const) {
       expect(isRoutablePageSlug(kind, slug), slug).toBe(true);
     }
-    for (const slug of ['learn', 'learn/login', 'api', 'api/catalog', 'files/x', 'courses/physics', 'en', 'en/pricing']) {
+    for (const slug of ['learn', 'learn/login', 'api', 'api/catalog', 'files/x', 'courses/physics', 'categories', 'categories/5', 'en', 'en/pricing']) {
       expect(isRoutablePageSlug('standard', slug), slug).toBe(false);
     }
     // a course page sits at its course's address, one segment under /courses/, and nowhere else
