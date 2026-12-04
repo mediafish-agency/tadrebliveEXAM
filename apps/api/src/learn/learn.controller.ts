@@ -9,9 +9,10 @@
  *     get_courses_subscription_info for the price rows of courses the student is not enrolled in (APP
  *     courses/services/course-prices.ts).
  * Only courses chosen and published at the admin site count, and only the branches that hold one are shown (D1): any
- * other category is 404. moodle_user_id is the session's, never the browser's.
+ * other category is 404. moodle_user_id is the session's, never the browser's. `?lang=` is the language the page is
+ * shown in (the app sends its current one on every call); the session's when absent.
  */
-import { Controller, Get, Logger, Module, Param, Req, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Logger, Module, Param, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { CatalogModule } from '../catalog/catalog.module.js';
@@ -58,6 +59,8 @@ interface MoodleEnrolment {
   hidden?: boolean;
 }
 
+/** not strict: any other key (moodle_user_id…) is ignored, never used */
+const LearnQuery = z.object({ lang: z.enum(['ar', 'en']).optional() });
 const CategoryId = z.coerce.number().int().positive().max(2 ** 31 - 1);
 /** how long a chosen id that Moodle fails on (a deleted course) is left out before it is tried again */
 const DEAD_MS = 10 * 60_000;
@@ -101,16 +104,19 @@ export class LearnController {
   ) {}
 
   @Get('categories')
-  root(@Req() req: Request, @Res({ passthrough: true }) res: Response, @CurrentSession() s: ExamSession) {
-    return this.page(req, res, s, null);
+  root(@Req() req: Request, @Res({ passthrough: true }) res: Response, @CurrentSession() s: ExamSession, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>) {
+    return this.page(req, res, s, null, q.lang ?? s.lang);
   }
 
   @Get('categories/:id')
-  category(@Req() req: Request, @Res({ passthrough: true }) res: Response, @CurrentSession() s: ExamSession, @Param('id', new ZodPipe(CategoryId)) id: number) {
-    return this.page(req, res, s, id);
+  category(
+    @Req() req: Request, @Res({ passthrough: true }) res: Response, @CurrentSession() s: ExamSession,
+    @Param('id', new ZodPipe(CategoryId)) id: number, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>,
+  ) {
+    return this.page(req, res, s, id, q.lang ?? s.lang);
   }
 
-  private async page(req: Request, res: Response, s: ExamSession, id: number | null) {
+  private async page(req: Request, res: Response, s: ExamSession, id: number | null, lang: Lang) {
     const now = Date.now();
     const offered = (await this.catalog.offeredIds()).filter((c) => (this.dead.get(c) ?? 0) < now);
     if (!offered.length) {
@@ -118,9 +124,9 @@ export class LearnController {
       return { category: null, categories: [], courses: [] };
     }
     const [cats, courses, mine] = await asStudent(this.sessions, req, res, s, (t) => Promise.all([
-      this.moodle.call<MoodleCategory[]>(t, 'core_course_get_categories', { criteria: [{ key: id ? 'id' : 'parent', value: id ?? 0 }], addsubcategories: true }, s.lang),
-      this.coursesByIds(t, offered, s.lang),
-      id ? this.moodle.call<MoodleEnrolment[]>(t, 'core_enrol_get_users_courses', { userid: s.moodleUserId!, returnusercount: false }, s.lang) : [],
+      this.moodle.call<MoodleCategory[]>(t, 'core_course_get_categories', { criteria: [{ key: id ? 'id' : 'parent', value: id ?? 0 }], addsubcategories: true }, lang),
+      this.coursesByIds(t, offered, lang),
+      id ? this.moodle.call<MoodleEnrolment[]>(t, 'core_enrol_get_users_courses', { userid: s.moodleUserId!, returnusercount: false }, lang) : [],
     ]));
     const byId = new Map(cats.map((c) => [c.id, c]));
     // every category on the way down to a course the student may see (D1)
@@ -130,9 +136,9 @@ export class LearnController {
 
     const here = id ? courses.filter((c) => c.categoryid === id).sort(bySortorder) : [];
     const enrolled = new Map(mine.map((e) => [e.id, e]));
-    const prices = await this.prices(s, here.filter((c) => !enrolled.has(c.id)).map((c) => c.id));
+    const prices = await this.prices(s, here.filter((c) => !enrolled.has(c.id)).map((c) => c.id), lang);
     return {
-      category: current ? { id: current.id, name: current.name, description: filesHtml(current.description ?? '') } : null,
+      category: current ? { id: current.id, name: current.name, description: filesHtml(current.description ?? ''), parent: current.parent } : null,
       categories: cats
         .filter((c) => c.parent === (id ?? 0) && live.has(c.id))
         .sort((a, b) => a.sortorder - b.sortorder)
@@ -182,14 +188,14 @@ export class LearnController {
   }
 
   /** The price rows per course, as the app's card shows them: none at all when Odoo fails (APP course-prices.ts). */
-  private async prices(s: ExamSession, ids: number[]): Promise<Map<number, Price[]>> {
+  private async prices(s: ExamSession, ids: number[], lang: Lang): Promise<Map<number, Price[]>> {
     const out = new Map<number, Price[]>();
     for (let i = 0; i < ids.length; i += PRICE_BATCH) {
       try {
         const r = await this.odoo.call<{ courses?: Record<string, unknown> }>(
           'get_courses_subscription_info',
           { moodle_user_id: s.moodleUserId, moodle_course_ids: ids.slice(i, i + PRICE_BATCH) },
-          { lang: s.lang, deviceToken: s.deviceToken() },
+          { lang, deviceToken: s.deviceToken() },
         );
         if (!r.ok) {
           this.log.warn({ msg: 'get_courses_subscription_info refused', code: r.code, reason: r.errorKey });

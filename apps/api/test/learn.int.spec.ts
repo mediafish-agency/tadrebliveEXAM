@@ -202,7 +202,7 @@ describe('learn: categories', () => {
     const b = await student();
     const r = await b.get('/api/learn/categories/30?moodle_user_id=5&userid=5');
     expect(r.status).toBe(200);
-    expect(r.json['category']).toEqual({ id: 30, name: 'Cat 30', description: '<p><img class="c" src="/api/files/7/coursecat/description/0/cover.png?a=1&amp;b=2"> Hi</p>' });
+    expect(r.json['category']).toEqual({ id: 30, name: 'Cat 30', description: '<p><img class="c" src="/api/files/7/coursecat/description/0/cover.png?a=1&amp;b=2"> Hi</p>', parent: 0 });
     expect(r.json['categories']).toEqual([]); // 31 holds no chosen course
     const courses = r.json['courses'] as Body[];
     expect(courses.map((c) => c['id'])).toEqual([104, 102, 103]); // sortorder 1, 2, then none
@@ -220,7 +220,7 @@ describe('learn: categories', () => {
     expect(Object.fromEntries(form('core_course_get_categories')!)).toMatchObject({ 'criteria[0][key]': 'id', 'criteria[0][value]': '30' });
 
     expect(((await b.get('/api/learn/categories/11')).json['courses'] as Body[])[0]!['image']).toBe('/api/files/1/course/overviewfiles/0/o101.jpg');
-    expect((await b.get('/api/learn/categories/10')).json).toEqual({ category: { id: 10, name: 'Cat 10', description: '' }, categories: [{ id: 11, name: 'Cat 11', image: null, course_count: 1 }], courses: [] });
+    expect((await b.get('/api/learn/categories/10')).json).toEqual({ category: { id: 10, name: 'Cat 10', description: '', parent: 0 }, categories: [{ id: 11, name: 'Cat 11', image: null, course_count: 1 }], courses: [] });
   });
 
   it('404 for a category without a chosen course, one Moodle does not show, and with nothing chosen', async (ctx) => {
@@ -228,6 +228,7 @@ describe('learn: categories', () => {
     const b = await student();
     for (const id of [20, 31, 999]) expect((await b.get(`/api/learn/categories/${id}`)).json.code, String(id)).toBe('not_found');
     expect((await b.get('/api/learn/categories/abc')).json.code).toBe('validation');
+    expect((await b.get('/api/learn/categories?lang=fr')).json.code).toBe('validation');
     offered = [];
     expect((await b.get('/api/learn/categories')).json).toEqual({ category: null, categories: [], courses: [] });
     expect((await b.get('/api/learn/categories/30')).json.code).toBe('not_found');
@@ -254,6 +255,14 @@ describe('learn: categories', () => {
     coursesRefused = true;
     expect((await b.get('/api/learn/categories')).json).toMatchObject({ code: 'rejected', details: { reason: 'invalidparameter' } });
     expect(ws.filter((c) => c.fn === 'core_course_get_courses_by_field')).toHaveLength(1);
+  });
+
+  it('?lang= is the language of Moodle and Odoo answers, the session\'s when absent', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const b = await student();
+    await b.get('/api/learn/categories/30?lang=en');
+    expect(ws.filter((c) => c.fn !== 'core_webservice_get_site_info').map((c) => c.form.get('moodlewssettinglang'))).toEqual(['en', 'en', 'en']);
+    expect(odoo.map((d) => d['lang'])).toEqual(['en_US']);
   });
 
   it('asks Odoo for prices in chunks of 200 or fewer', async (ctx) => {

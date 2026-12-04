@@ -11,7 +11,7 @@ import { OtpStep, SignupStep } from './phone.steps';
 
 /**
  * The app's 9-step registration over /api/register (02 I2–I7): one screen per Odoo step, in the order Odoo answers;
- * a reload resumes at Odoo's current step with its saved answers. Done → logged in on /account.
+ * a reload resumes at Odoo's current step with its saved answers. Done → logged in on /categories.
  */
 @Component({
   selector: 'exam-register',
