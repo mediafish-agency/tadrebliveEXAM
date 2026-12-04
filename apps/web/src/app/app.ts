@@ -16,6 +16,8 @@ import { Session } from './core/session';
         @if (session.user()) {
           <nav>
             <a routerLink="/categories" routerLinkActive="active" ariaCurrentWhenActive="page">{{ 'learn.categories' | transloco }}</a>
+            <!-- exact: a course's pages sit under /courses too -->
+            <a routerLink="/courses" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page">{{ 'learn.my_courses' | transloco }}</a>
             <a routerLink="/account" routerLinkActive="active" ariaCurrentWhenActive="page">{{ 'account.profile' | transloco }}</a>
           </nav>
         }
@@ -31,6 +33,8 @@ import { Session } from './core/session';
     nav { display: flex; gap: 1rem; margin-inline-end: auto; }
     nav a { color: var(--tui-text-secondary); text-decoration: none; font-weight: 500; font-size: .875rem; }
     nav a.active { color: var(--tui-text-primary); text-decoration: underline 2px var(--exam-red); text-underline-offset: .375rem; }
+    /* the three links and the language button fill a small phone: the brand gives way (English needs ~385px with it) */
+    @media (max-width: 399.98px) { .top:has(nav) > strong { display: none; } }
   `,
 })
 export class App {

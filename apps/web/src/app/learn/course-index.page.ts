@@ -31,7 +31,7 @@ import { SubscriptionCard } from './subscription-card';
     <main class="learn">
       @if (data(); as c) {
         <nav class="bar">
-          <a class="back" [routerLink]="c.category_id ? ['/categories', c.category_id] : ['/categories']" [queryParams]="{ section: null }" queryParamsHandling="merge">
+          <a class="back" [routerLink]="from() === 'my' ? ['/courses'] : c.category_id ? ['/categories', c.category_id] : ['/categories']" [queryParams]="{ section: null, from: null }" queryParamsHandling="merge">
             <tui-icon [icon]="i18n.isRtl() ? '@tui.arrow-right' : '@tui.arrow-left'" aria-hidden="true" />{{ 'common.back' | transloco }}
           </a>
           <button tuiIconButton type="button" appearance="flat" size="s" iconStart="@tui.info" (click)="openSummary(summary)">{{ 'learn.course_summary' | transloco }}</button>
@@ -326,6 +326,8 @@ export class CourseIndexPage {
   readonly id = input.required<string>();
   /** `?section=<n>`: a cardsections section opened alone */
   readonly section = input<string>();
+  /** `?from=my`: opened from My courses, where Back returns (APP: the page stack) */
+  readonly from = input<string>();
 
   /** in the student's own language: Moodle answers in the course's forced one anyway (MDL moodlelib current_language) */
   private readonly url = computed(() => `/api/learn/courses/${encodeURIComponent(this.id())}/contents?lang=${this.i18n.chosen()}`);

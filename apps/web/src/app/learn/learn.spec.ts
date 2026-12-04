@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { colorOf, dayDate, elapsed, excerpt, formatTime, type LearnQuiz, type LearnSection, money, quizDone, sectionCard, statusState, userDate } from './learn';
+import {
+  colorOf, dayDate, elapsed, excerpt, formatTime, isFutureCourse, isPastCourse, type LearnMyCourse, type LearnQuiz, type LearnSection, money, myCourses,
+  quizDone, sectionCard, shortnameSort, statusState, userDate,
+} from './learn';
 
 describe('learn formatters', () => {
   // local time, as the app formats in the device's zone
@@ -75,5 +78,66 @@ describe('the enrolled course (S4)', () => {
     expect(dayDate('2026-10-01', 'en')).toBe('1 October 2026');
     expect(dayDate(' 2026-10-01 ', 'ar')).toBe('1 أكتوبر 2026');
     expect(dayDate('2026-10-01T00:00', 'en')).toBe('');
+  });
+});
+
+describe('my courses (S5)', () => {
+  const now = Date.UTC(2026, 11, 4);
+  const day = 86_400;
+  const t = now / 1000;
+  const mk = (id: number, extra: Partial<LearnMyCourse> = {}): LearnMyCourse => ({
+    id, fullname: `Course ${id}`, displayname: `Course ${id}`, shortname: `C${id}`, category_name: '', image: null, teachers: [], startdate: t - 30 * day,
+    enrolled: true, progress: null, hidden: false, favourite: false, enrol_icons: [], prices: [], enddate: t + 30 * day, completed: false, lastaccess: null,
+    ...extra,
+  });
+
+  it("past and future as the app's courses-helper, with no grace days", () => {
+    expect(isPastCourse(mk(1, { completed: true }), now)).toBe(true);
+    expect(isPastCourse(mk(1, { enddate: t - 1 }), now)).toBe(true);
+    // no end date: never past by date
+    expect(isPastCourse(mk(1, { enddate: null }), now)).toBe(false);
+    expect(isFutureCourse(mk(1, { startdate: t + day }), now)).toBe(true);
+    // a course already completed is past, never future
+    expect(isFutureCourse(mk(1, { startdate: t + day, completed: true }), now)).toBe(false);
+    expect(isFutureCourse(mk(1, { startdate: null }), now)).toBe(false);
+  });
+
+  it("the block's filters: a course removed from view only under Removed from view", () => {
+    const all = [
+      mk(1),
+      mk(2, { completed: true }),
+      mk(3, { startdate: t + day }),
+      mk(4, { favourite: true }),
+      mk(5, { hidden: true, favourite: true }),
+      mk(6, { enddate: t - day }),
+    ];
+    const ids = (f: Parameters<typeof myCourses>[1]) => myCourses(all, f, '', 'fullname', now).map((c) => c.id);
+    expect(ids('all')).toEqual([1, 2, 3, 4, 6]);
+    expect(ids('inprogress')).toEqual([1, 4]);
+    expect(ids('future')).toEqual([3]);
+    expect(ids('past')).toEqual([2, 6]);
+    expect(ids('favourite')).toEqual([4]);
+    expect(ids('hidden')).toEqual([5]);
+  });
+
+  it('the search: a case-blind part of the display name, after the filter', () => {
+    const all = [mk(1, { displayname: 'Physics 3' }), mk(2, { displayname: 'Chemistry' }), mk(3, { displayname: 'physics 1', hidden: true })];
+    expect(myCourses(all, 'all', '  PHYS ', 'fullname', now).map((c) => c.id)).toEqual([1]);
+    expect(myCourses(all, 'hidden', 'phys', 'fullname', now).map((c) => c.id)).toEqual([3]);
+  });
+
+  it('the sort: names case-blind, last accessed newest first and never-opened last', () => {
+    const all = [mk(1, { fullname: 'beta', shortname: 'Z', lastaccess: 10 }), mk(2, { fullname: 'Alpha', shortname: 'y', lastaccess: null }), mk(3, { fullname: 'gamma', shortname: 'x', lastaccess: 30 })];
+    expect(myCourses(all, 'all', '', 'fullname', now).map((c) => c.id)).toEqual([2, 1, 3]);
+    expect(myCourses(all, 'all', '', 'shortname', now).map((c) => c.id)).toEqual([3, 2, 1]);
+    expect(myCourses(all, 'all', '', 'lastaccess', now).map((c) => c.id)).toEqual([3, 1, 2]);
+    // the list given is left as it was
+    expect(all.map((c) => c.id)).toEqual([1, 2, 3]);
+  });
+
+  it('sorting by short name only when Moodle shows short names', () => {
+    expect(shortnameSort([mk(1)])).toBe(false);
+    expect(shortnameSort([mk(1, { displayname: 'C1 Course 1' })])).toBe(true);
+    expect(shortnameSort([])).toBe(false);
   });
 });
