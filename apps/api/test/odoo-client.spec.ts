@@ -1,6 +1,6 @@
 /** OdooClient speaks the app's /api/call protocol (APP odoo-api.ts performCall) and is the callname allowlist. */
 import { inspect } from 'node:util';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { isWriteCall, OdooClient, OdooTransportError, type OdooCallName } from '../src/odoo/odoo-client.js';
 
 const SECRET = 'sk-' + 'z'.repeat(30);
@@ -81,11 +81,43 @@ describe('OdooClient', () => {
     expect(`${String(e)} ${JSON.stringify(e)}`).not.toContain(SECRET);
   });
 
-  it('checkout_cart is a read (Odoo only reads in it); select_payment_method, poll_cart_payment and recreate_cart are writes', () => {
+  it('checkout_cart and get_wallet_summary are reads; select_payment_method, poll_cart_payment and recreate_cart are writes', () => {
     expect(isWriteCall('checkout_cart')).toBe(false);
+    expect(isWriteCall('get_wallet_summary')).toBe(false);
     expect(isWriteCall('select_payment_method')).toBe(true);
     expect(isWriteCall('poll_cart_payment')).toBe(true);
     expect(isWriteCall('recreate_cart')).toBe(true);
+  });
+
+  it('cancel_cart_payment waits 75 s (up to three Fawry calls), the other writes 45 s', async () => {
+    vi.useFakeTimers();
+    // AbortSignal.timeout runs on Node's own timers, which fake timers do not reach: the same signal on the faked setTimeout
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const c = new AbortController();
+      setTimeout(() => c.abort(new DOMException('timeout', 'TimeoutError')), ms);
+      return c.signal;
+    });
+    try {
+      /** Odoo answers after `ms`, unless the client aborts first */
+      const at = async (callname: OdooCallName, ms: number) => {
+        const c = new OdooClient({
+          url: 'https://odoo.test/', publicKey: 'pk-1', secretKey: SECRET,
+          fetch: ((_u: string, init: RequestInit) => new Promise<Response>((answer, fail) => {
+            setTimeout(() => answer(ok(null)), ms);
+            init.signal!.addEventListener('abort', () => fail(init.signal!.reason));
+          })) as typeof fetch,
+        });
+        const p = c.call(callname, {}, { lang: 'ar' }).catch((x: unknown) => x);
+        await vi.advanceTimersByTimeAsync(ms + 1);
+        return p;
+      };
+      expect(await at('cancel_cart_payment', 74_000)).toMatchObject({ ok: true });
+      expect(await at('cancel_cart_payment', 76_000)).toMatchObject({ kind: 'timeout', inDoubt: true });
+      expect(await at('poll_cart_payment', 46_000)).toMatchObject({ kind: 'timeout', inDoubt: true });
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 
   it('a network failure on a read is not in doubt', async () => {

@@ -35,12 +35,14 @@ export const ODOO_CALLS = [
   // a write: it stamps the poll, asks Fawry for up to 20 s, then settles and enrols (mf_lms_cart_payment_call_handler.py
   // :282-348), so it gets the write timeout and a lost answer is in doubt
   'poll_cart_payment',
-  // up to ~60 s of Fawry requests (mf_lms_cart_payment_call_handler.py:469-516), past the write timeout: on a
-  // failure the cart route reads the cart's state (get_cart)
+  // up to ~60 s of Fawry requests (mf_lms_cart_payment_call_handler.py:468-516), committed only at the end (:518-544):
+  // it gets 75 s; past that, the cart route reads the cart's state (get_cart)
   'cancel_cart_payment',
   // the result page's Try again (APP result.ts retry :209-231); its new draft cancels every other active cart, so the
   // route refuses it while one is locked (mf_mobile_app_cart cart.py:274-293)
   'recreate_cart',
+  // wallet: the wallet page's balance (APP pay-wallet-confirm.ts :50-73); it writes nothing (mf_ewallet_call_handler.py :46-94)
+  'get_wallet_summary',
 ] as const;
 export type OdooCallName = (typeof ODOO_CALLS)[number];
 
@@ -49,7 +51,7 @@ const READ_CALLS: ReadonlySet<OdooCallName> = new Set([
   'get_countries', 'get_country_states', 'get_education_options', 'get_education_children', 'get_relation_options', 'registration_resume', 'forgot_password_phones', 'account_phones', 'get_courses_subscription_info',
   'get_course_subscription_info', 'get_course_subscription_status', 'get_cart_summary', 'get_web_catalog', 'get_cart',
   // Odoo only reads in it (mf_lms_cart_call_handler.py:351-397)
-  'checkout_cart',
+  'checkout_cart', 'get_wallet_summary',
 ]);
 export const isWriteCall = (c: OdooCallName): boolean => !READ_CALLS.has(c);
 
@@ -168,7 +170,8 @@ export class OdooClient {
     if (payload['platform'] === undefined) payload['platform'] = '';
     if (payload['device_token'] === undefined && ctx.deviceToken) payload['device_token'] = ctx.deviceToken;
 
-    const timeout = AbortSignal.timeout(write ? this.writeTimeoutMs : this.readTimeoutMs);
+    // cancel_cart_payment: up to three Fawry calls of 20 s each (see ODOO_CALLS)
+    const timeout = AbortSignal.timeout(callname === 'cancel_cart_payment' ? 75_000 : write ? this.writeTimeoutMs : this.readTimeoutMs);
     let res: Response;
     try {
       res = await this.fetchImpl(this.url, {

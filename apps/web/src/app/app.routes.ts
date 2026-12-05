@@ -18,6 +18,11 @@ export const routes: Routes = [
   { path: 'cart/checkout', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./cart/checkout.page').then((m) => m.CheckoutPage) },
   // the app's card pay page, hosted mode only (APP cart/pages/pay-card); ?methodId= is the pick, &cart= is added once a payment is under way
   { path: 'cart/pay/card', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./cart/pay-card.page').then((m) => m.PayCardPage) },
+  // the app's other pay pages (APP cart/pages/pay-refcode, pay-mwallet, pay-myfawry, pay-wallet-confirm); ?methodId= is the pick, &cart= is added once a payment is under way
+  { path: 'cart/pay/refcode', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./cart/pay-refcode.page').then((m) => m.PayRefcodePage) },
+  { path: 'cart/pay/mwallet', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./cart/pay-mwallet.page').then((m) => m.PayMwalletPage) },
+  { path: 'cart/pay/myfawry', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./cart/pay-myfawry.page').then((m) => m.PayMyfawryPage) },
+  { path: 'cart/pay/wallet', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./cart/pay-wallet.page').then((m) => m.PayWalletPage) },
   // the app's result page (APP cart/pages/result)
   { path: 'cart/result/:id', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./cart/result.page').then((m) => m.ResultPage) },
   { path: '**', redirectTo: 'categories' },

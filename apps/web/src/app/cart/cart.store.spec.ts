@@ -76,7 +76,7 @@ describe('CartStore: an answer for the student before a logout', () => {
 
   it("a cancel, a select or a recreate refused after it does not log out the next student: nothing opens or navigates", async () => {
     const runs: [string, (s: CartStore) => Promise<unknown>, unknown][] = [
-      ['cancel', (s) => s.cancel(50), null], ['choose', (s) => s.choose(50, 1, '/cart/pay/card'), true], ['recreate', (s) => s.recreate(42), false],
+      ['cancel', (s) => s.cancel(50), null], ['choose', (s) => s.choose(50, 1, '/cart/pay/card'), true], ['recreate', (s) => s.recreate(42), null],
     ];
     for (const [name, run, want] of runs) {
       const { store, posts, puts, user, fakes, logout } = setup();
@@ -173,19 +173,38 @@ describe('CartStore: choose', () => {
 describe('CartStore: pay', () => {
   const locked = { ...cart, state: 'payment_pending', locked: true, payment_method_id: 1 };
 
-  it('sends the method and sets the locked cart', async () => {
+  it("sends the method and the page's rail, and sets the locked cart", async () => {
     const { store, posts, sent } = setup();
-    const v = store.pay(50, 1);
+    const v = store.pay(50, 1, 'creditcard');
     const r = { status: 'redirect', redirect_url: 'https://pay.test/x', cart: locked };
     posts[0]!.next(r);
     expect(await v).toEqual(r);
-    expect(sent).toEqual([['POST', '/api/cart/50/pay?lang=en', { method: 1 }]]);
+    expect(sent).toEqual([['POST', '/api/cart/50/pay?lang=en', { method: 1, rail: 'creditcard' }]]);
     expect([store.cart(), store.count()]).toEqual([locked, 1]);
+  });
+
+  it("sends the Fawry wallet's fields with its rail", async () => {
+    const { store, posts, sent } = setup();
+    const v = store.pay(50, 4, 'fawry_mwallet', { wallet_subtype: 'r2p', wallet_phone: '01012345678' });
+    const r = { status: 'awaiting_wallet_approval', cart: { ...locked, payment_method_id: 4 } };
+    posts[0]!.next(r);
+    expect(await v).toEqual(r);
+    expect(sent).toEqual([['POST', '/api/cart/50/pay?lang=en', { method: 4, rail: 'fawry_mwallet', wallet_subtype: 'r2p', wallet_phone: '01012345678' }]]);
+  });
+
+  it('a paid answer (the wallet) leaves the badge: no cart, a count of 0', async () => {
+    const { store, posts } = setup();
+    store.cart.set(cart as never);
+    store.count.set(1);
+    const v = store.pay(50, 7, 'mobilewallet');
+    posts[0]!.next({ status: 'paid', cart: { ...cart, state: 'paid', locked: true } });
+    await v;
+    expect([store.cart(), store.count()]).toEqual([null, 0]);
   });
 
   it('throws a refusal as the ApiError, with no dialog', async () => {
     const { store, posts, fakes } = setup();
-    const v = store.pay(50, 1);
+    const v = store.pay(50, 1, 'creditcard');
     posts[0]!.error(refuse(409, 'conflict', { reason: 'already_subscribed' }));
     await expect(v).rejects.toEqual({ key: 'errors.conflict', code: 'conflict', details: { reason: 'already_subscribed' } });
     expect(fakes.dialog).not.toHaveBeenCalled();
@@ -193,7 +212,7 @@ describe('CartStore: pay', () => {
 
   it('an answer after a logout returns null and touches nothing', async () => {
     const { store, posts, logout } = setup();
-    const v = store.pay(50, 1);
+    const v = store.pay(50, 1, 'creditcard');
     logout();
     posts[0]!.next({ status: 'redirect', redirect_url: 'https://pay.test/x', cart: locked });
     expect(await v).toBeNull();
@@ -312,6 +331,90 @@ describe('CartStore: recreate', () => {
     expect(await v).toBe(false);
     expect(fakes.dialog).toHaveBeenCalledWith('', expect.objectContaining({ label: 'cart.could_not_start_new_cart' }));
     expect(store.cart()).toBeNull();
+  });
+});
+
+describe('CartStore: wallet', () => {
+  it('reads the balance, throws a refusal as the ApiError, and returns null after a logout', async () => {
+    const { store, gets, sent, logout } = setup();
+    const w = { balance: 57, currency_symbol: 'ج.م' };
+    const a = store.wallet();
+    gets[0]!.next(w);
+    expect(await a).toEqual(w);
+    expect(sent).toEqual([['GET', '/api/cart/wallet?lang=en']]);
+    const b = store.wallet();
+    gets[1]!.error(refuse(409, 'conflict', { reason: 'no_wallet' }));
+    await expect(b).rejects.toEqual({ key: 'errors.conflict', code: 'conflict', details: { reason: 'no_wallet' } });
+    const c = store.wallet();
+    logout();
+    gets[2]!.next(w);
+    expect(await c).toBeNull();
+  });
+});
+
+describe('CartStore: startOver', () => {
+  /** the cancel's answer, then (once it is sent) the recreate's */
+  const run = async (cancel: (s: Subject<unknown>) => void, recreate?: (s: Subject<unknown>) => void) => {
+    const t = setup();
+    const v = t.store.startOver(42);
+    cancel(t.posts[0]!);
+    if (recreate) {
+      await vi.waitFor(() => expect(t.posts).toHaveLength(2));
+      recreate(t.posts[1]!);
+    }
+    return { ...t, out: await v };
+  };
+
+  it("cancels, then starts a new draft with the cart's lines: 'fresh'", async () => {
+    const { store, sent, out, fakes } = await run((s) => s.next({ outcome: 'go' }), (s) => s.next({ cart }));
+    expect(out).toBe('fresh');
+    expect(sent).toEqual([['POST', '/api/cart/42/cancel?lang=en', {}], ['POST', '/api/cart/42/recreate?lang=en', {}]]);
+    expect([store.cart(), store.count(), store.busy(), fakes.dialog.mock.calls.length]).toEqual([cart, 1, false, 0]);
+  });
+
+  it("a cart paid meanwhile is 'paid', with no recreate", async () => {
+    const { sent, out } = await run((s) => s.next({ outcome: 'paid' }));
+    expect([out, sent.length]).toEqual(['paid', 1]);
+  });
+
+  it("a failed cancel says start_over_failed and is 'pending', with no recreate", async () => {
+    const { sent, out, fakes } = await run((s) => s.next({ outcome: 'pending' }));
+    expect([out, sent.length]).toEqual(['pending', 1]);
+    expect(fakes.dialog).toHaveBeenCalledTimes(1);
+    expect(fakes.dialog).toHaveBeenCalledWith('', expect.objectContaining({ label: 'cart.start_over_failed' }));
+  });
+
+  it("a refused recreate (G4: another cart is locked) says could_not_start_new_cart and is 'cancelled'", async () => {
+    const { out, fakes } = await run((s) => s.next({ outcome: 'go' }), (s) => s.error(refuse(409, 'conflict', { reason: 'payment_in_progress', cart_id: 50 })));
+    expect(out).toBe('cancelled');
+    expect(fakes.dialog).toHaveBeenCalledTimes(1);
+    expect(fakes.dialog).toHaveBeenCalledWith('', expect.objectContaining({ label: 'cart.could_not_start_new_cart' }));
+  });
+
+  it('a lost session is null, with no dialog', async () => {
+    const { out, fakes } = await run((s) => s.next({ outcome: 'go' }), (s) => s.error(refuse(401, 'login_required')));
+    expect(out).toBeNull();
+    expect([fakes.nav.mock.calls, fakes.dialog.mock.calls.length]).toEqual([[['/login']], 0]);
+  });
+});
+
+describe('CartStore: copy', () => {
+  it('says Reference copied only once the clipboard took it', async () => {
+    const { store, fakes } = setup();
+    let wrote!: () => void;
+    const writeText = vi.fn(() => new Promise<void>((done) => (wrote = done)));
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const v = store.copy('9661674707');
+    expect(writeText).toHaveBeenCalledWith('9661674707');
+    await Promise.resolve();
+    expect(fakes.toast).not.toHaveBeenCalled();
+    wrote();
+    await v;
+    expect(fakes.toast).toHaveBeenCalledWith('cart.reference_copied', { autoClose: 1800 });
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    await store.copy('9661674707');
+    expect(fakes.toast).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
   });
 });
 

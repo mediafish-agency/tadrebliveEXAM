@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiError } from '../core/api';
 import {
-  type Added, type Cart, addErrorKey, addedToastKey, afterAddError, checkoutFailure, methodIcon, monthsKey, paidKeys, payErrorKey, payRoute, payView,
-  poller, resultOf, selectErrorKey, typeOf,
+  type Added, type Cart, WALLET_PHONE, active, addErrorKey, addedToastKey, afterAddError, checkoutFailure, expiryTone, groupReference, methodIcon,
+  monthsKey, paidKeys, payErrorKey, payRoute, payView, poller, resultOf, selectErrorKey, settled, typeOf, walletPhone,
 } from './cart';
 
 const err = (code: string, details: Record<string, unknown> = {}): ApiError => ({ key: `errors.${code}`, code, details });
@@ -96,6 +96,25 @@ describe('pay helpers', () => {
     ]) expect(payErrorKey(e)).toBe('cart.pay_card_failed');
   });
 
+  it("says a refused P4 init in the page's words: R4's banner, the app's refcode words, R3's wait, else failed or unexpected", () => {
+    for (const k of ['insufficient_balance', 'no_wallet']) expect(payErrorKey(err('conflict', { reason: k }), 'cart.wallet_failed')).toBe('cart.insufficient_balance');
+    expect(payErrorKey(err('upstream_error', { reason: 'refcode_redirect' }), 'cart.refcode_failed')).toBe('cart.refcode_not_supported_here');
+    for (const [failed, unexpected] of [['cart.refcode_failed', 'cart.refcode_unexpected_response'], ['cart.wallet_failed', 'cart.wallet_unexpected_response']]) {
+      // the BFF's wrong-shape answer is the app's unknown status; Odoo's unkeyed 500 is a refusal
+      expect(payErrorKey(err('upstream_error', { reason: 'unexpected_answer' }), failed, unexpected)).toBe(unexpected);
+      for (const e of [err('upstream_error'), err('upstream_error', { reason: 'provider_error' }), err('conflict', { reason: 'invalid_payment_method' })]) {
+        expect(payErrorKey(e, failed, unexpected)).toBe(failed);
+      }
+    }
+    // mwallet and myFawry pass no `unexpected`: their failure words serve both
+    expect(payErrorKey(err('upstream_error', { reason: 'unexpected_answer' }), 'cart.mwallet_failed')).toBe('cart.mwallet_failed');
+    expect(payErrorKey(err('too_many_attempts', { retry_after: 900 }), 'cart.mwallet_failed')).toBe('errors.too_many_attempts');
+    // Nest's throttler: a 429 with no body (core/api.ts apiError)
+    expect(payErrorKey(err('too_many_attempts'))).toBe('cart.pay_card_failed');
+    expect(payErrorKey(err('too_many_attempts'), 'cart.mwallet_failed')).toBe('cart.mwallet_failed');
+    expect(payErrorKey(err('conflict', { reason: 'payment_in_progress', cart_id: 42 }), 'cart.mwallet_failed')).toBeNull();
+  });
+
   it("draws each cart state as the app's result page", () => {
     const hero = (title: string, message: string, icon: string, tone: string, paid: boolean, retry: boolean) => ({ title, message, icon, tone, paid, retry });
     for (const f of ['', 'enrolled', 'not_required']) {
@@ -118,8 +137,38 @@ describe('pay helpers', () => {
   });
 
   it('routes only the rails that have a web pay page', () => {
-    expect(payRoute('creditcard')).toBe('/cart/pay/card');
-    expect(payRoute('refcode')).toBeNull();
+    expect(['creditcard', 'refcode', 'fawry_mwallet', 'fawry_myfawry', 'mobilewallet'].map(payRoute)).toEqual([
+      '/cart/pay/card', '/cart/pay/refcode', '/cart/pay/mwallet', '/cart/pay/myfawry', '/cart/pay/wallet',
+    ]);
+    for (const t of ['tadrebwallet', 'paymob_applepay', '']) expect(payRoute(t), t).toBeNull();
+  });
+
+  it('tells the active states (the summary, the pin) from the settled ones (the poll)', () => {
+    const states = ['draft', 'ready_for_payment', 'payment_pending', 'paid', 'failed', 'cancelled', 'cancel_confirmed', 'refunded'];
+    expect(states.filter(active)).toEqual(['draft', 'ready_for_payment', 'payment_pending']);
+    expect(states.filter(settled)).toEqual(['paid', 'failed', 'cancelled']);
+  });
+
+  it("groups a reference as the app's voucher: threes from the right, a short lead folded in", () => {
+    expect(groupReference('9661674707')).toBe('9661 674 707');
+    expect(groupReference('123456')).toBe('123456');
+    expect(groupReference('1234567')).toBe('1234 567');
+    expect(groupReference('123456789')).toBe('123 456 789');
+    expect(groupReference('FWR-12345678')).toBe('FWR12 345 678');
+    expect(groupReference('')).toBe('');
+  });
+
+  it('keeps 11 Latin digits of a typed or pasted wallet number, and accepts only 01 and 9 digits', () => {
+    expect(walletPhone('٠١٠١٢٣٤٥٦٧٨')).toBe('01012345678');
+    expect(walletPhone('010 1234 5678')).toBe('01012345678');
+    expect(walletPhone('010-1234-5678x')).toBe('01012345678');
+    expect(walletPhone('010123456789')).toBe('01012345678');
+    expect(walletPhone('01a')).toBe('01');
+    expect(['01012345678', '0101234567', '010123456789', '11012345678', '+201012345678', '٠١٠١٢٣٤٥٦٧٨'].filter((p) => WALLET_PHONE.test(p))).toEqual(['01012345678']);
+  });
+
+  it("tones the reference's expiry chip as the app: expired at 0, soon within 6 hours", () => {
+    expect([-60, 0, 1, 21_600, 21_601].map(expiryTone)).toEqual(['expired', 'expired', 'soon', 'soon', 'ok']);
   });
 
   it("picks the pay page's view from the cart and the ?methodId=", () => {

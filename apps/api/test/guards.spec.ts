@@ -1,11 +1,11 @@
-/** CSRF rule, Turnstile fail-closed, proxied-file headers, env checks, the payment URL check. */
+/** CSRF rule, Turnstile fail-closed, proxied-file headers, env checks, the payment URL, QR, deep link and expiry checks. */
 import type { Request } from 'express';
 import { describe, expect, it } from 'vitest';
 import './test-env.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { payUrlOk } from '../src/cart/cart.controller.js';
+import { deepLinkOk, expiryMs, payUrlOk, pngDataUri } from '../src/cart/cart.controller.js';
 import { parseEnv } from '../src/config/env.js';
 import { assertSameOrigin } from '../src/core/http/csrf.guard.js';
 import { verifyTurnstile } from '../src/core/turnstile.js';
@@ -82,6 +82,11 @@ describe('env', () => {
     expect(payUrlOk('https://pay.test/x', true, ['pay.test'])).toBe(true);
     expect(payUrlOk('https://evil.test/x', true, [])).toBe(true);
   });
+  it('WEB_RAILS: unset or blank is the card only; a list of page rails; any other name is refused at boot', () => {
+    for (const v of [undefined, '', '  ']) expect(parseEnv({ ...base, WEB_RAILS: v }).WEB_RAILS, String(v)).toEqual(['creditcard']);
+    expect(parseEnv({ ...base, WEB_RAILS: 'refcode, mobilewallet' }).WEB_RAILS).toEqual(['refcode', 'mobilewallet']);
+    for (const v of ['tadrebwallet', 'creditcard,applepay', 'refcod']) expect(() => parseEnv({ ...base, WEB_RAILS: v }), v).toThrow(/WEB_RAILS/);
+  });
   it('has no default upstream (a dev box never reaches production by accident)', () => {
     expect(() => parseEnv({ ...base, ODOO_URL: undefined })).toThrow();
     expect(() => parseEnv({ ...base, MOODLE_URL: undefined })).toThrow();
@@ -103,5 +108,33 @@ describe('env', () => {
     expect(() => parseEnv({ ...dev, ODOO_ENV: 'test' })).toThrow(/cannot read/);
     expect(String((() => { try { parseEnv({ ...dev, ODOO_ENV: 'test' }); } catch (e) { return e; } })())).not.toContain('tsk-in');
     rmSync(dir, { recursive: true });
+  });
+});
+
+describe('the pay pages\' values (P4)', () => {
+  const SIG = 'iVBORw0KGgo='; // the 8-byte PNG signature
+  it('pngDataUri: a base64 PNG data URI only, whitespace removed, up to 64 KiB of base64', () => {
+    expect(pngDataUri(`data:image/png;base64,${SIG}`)).toBe(`data:image/png;base64,${SIG}`);
+    expect(pngDataUri(`data:image/PNG;base64,${SIG}`)).toBe(`data:image/PNG;base64,${SIG}`);
+    expect(pngDataUri(`data:image/png;base64,iVBO\nRw0K Ggo=`)).toBe(`data:image/png;base64,${SIG}`);
+    expect(pngDataUri(`data:image/png;base64,iVBORw0KGgo${'A'.repeat(65_525)}`)).not.toBeNull(); // 65 536 characters
+    for (const bad of [
+      'data:image/svg+xml;base64,PHN2Zz4=', 'https://pay.test/qr.png', `data:image/png;base64,iVBORw0K*Ggo=`,
+      `data:image/png;base64,iVBORw0KGgo${'A'.repeat(65_526)}`, 'data:image/png;base64,R0lGODlhAQABAA==', '',
+    ]) expect(pngDataUri(bad), bad.slice(0, 40)).toBeNull();
+  });
+  it('deepLinkOk: https as payUrlOk (prod, PAY_HOSTS), or the myfawry: scheme; nothing else, nothing over 2048', () => {
+    for (const prod of [true, false]) {
+      expect(deepLinkOk('http://pay.test/x', prod, [])).toBe(!prod);
+      expect(deepLinkOk('https://pay.test/x', prod, [])).toBe(true);
+    }
+    expect(deepLinkOk('https://evil.test/x', true, ['pay.test'])).toBe(false);
+    expect(deepLinkOk('https://pay.test/x', true, ['pay.test'])).toBe(true);
+    expect(deepLinkOk('myfawry://pay?ref=1', true, ['pay.test'])).toBe(true);
+    for (const u of ['javascript:alert(1)', 'data:text/html,x', 'intent://x', `myfawry://pay?ref=${'1'.repeat(2031)}`]) expect(deepLinkOk(u, false, []), u.slice(0, 30)).toBe(false);
+  });
+  it('expiryMs: 13 digits as ms, 10 as seconds, a zone-free datetime as UTC; anything else is null', () => {
+    for (const v of ['1893456000000', '1893456000', '2030-01-01 00:00:00', '2030-01-01 00:00:00.123456']) expect(expiryMs(v), v).toBe(1893456000000);
+    for (const v of ['', 'soon', '18934560000', '2030-01-01T00:00:00+02:00', '2030-01-01T00:00:00Z', '2030-01-01 00:00:00x']) expect(expiryMs(v), v).toBeNull();
   });
 });

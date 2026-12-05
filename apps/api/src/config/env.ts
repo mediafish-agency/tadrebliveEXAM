@@ -14,6 +14,9 @@ export const isSecretKey = (v: string): boolean => /^[A-Za-z0-9+/_-]+={0,2}$/.te
 
 export const httpUrl = z.string().url().refine((v) => /^https?:\/\//.test(v), 'must be an http(s) URL').transform((v) => v.replace(/\/+$/, ''));
 
+/** the rails with a web pay page and an INIT entry (F5(ii)); WEB_RAILS picks from these */
+export const PAGE_RAILS = ['creditcard', 'refcode', 'fawry_mwallet', 'fawry_myfawry', 'mobilewallet'] as const;
+
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3100),
@@ -55,6 +58,10 @@ const EnvSchema = z.object({
   /** comma-separated exact hosts (URL.host, port included) a hosted payment page may be on; unset = any, and the cart
    *  route logs each host so it can be pinned. Optional in production: the live host is seen only at the first payment */
   PAY_HOSTS: optionalText,
+  /** the rails this deployment offers, comma-separated PAGE_RAILS names; each P4 rail is added only after its P7 run (R5).
+   *  Unset: the card only. Any other name fails here, at boot */
+  WEB_RAILS: z.preprocess((v) => (typeof v === 'string' && v.trim() ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined),
+    z.array(z.enum(PAGE_RAILS)).default(['creditcard'])),
 }).superRefine((e, ctx) => {
   if (e.NODE_ENV !== 'production') return;
   for (const key of ['PUBLIC_ORIGIN', 'ADMIN_ORIGIN', 'ODOO_URL', 'MOODLE_URL'] as const) {
