@@ -6,13 +6,16 @@
  * cart's state. Checkout (P2) lists only the methods D6 allows, and the select re-reads the cart and refuses one that is
  * not a draft, or a method the web does not offer, before Odoo sees it. Pay (P3) re-runs that gate, sends one init per
  * cart at a time with a new key, and passes only a redirect to an allowed URL; poll, cancel, recreate and the read by id
- * reach Odoo for the session's student only. The chosen set is stubbed, as in learn.int.spec.
+ * reach Odoo for the session's student only. The P4 rails (refcode, the Fawry wallet, myFawry, the internal wallet) pass
+ * only a method of the page's rail, the wallet fields for the Fawry wallet only, each answer in its own checked shape,
+ * and at most 3 wallet-number pushes per 15 minutes (on a test clock). The chosen set is stubbed, as in learn.int.spec.
  * One login for the file: the login route allows 30 per IP. Skipped when the database is not running.
  */
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { INestApplication } from '@nestjs/common';
+import { type INestApplication, Logger } from '@nestjs/common';
+import { RateLimiter } from '../src/core/rate-limit.js';
 
 type Body = Record<string, unknown>;
 const MOODLE_PW = 'mpw-' + 'k'.repeat(16);
@@ -38,7 +41,11 @@ const SUB = {
 /** Odoo's computed `locked` (mf_mobile_app_cart cart.py:240) and the summary's states (mf_lms_cart_call_handler.py:488) */
 const LOCKED = ['ready_for_payment', 'payment_pending', 'paid'];
 const ACTIVE = ['draft', 'ready_for_payment', 'payment_pending'];
-interface FakeCart { id: number; state: string; fulfilment_state?: string; method?: number; tx?: 'draft' | 'pending' | 'done' | 'cancel' | 'error'; lines: Body[] }
+interface FakeCart {
+  id: number; state: string; fulfilment_state?: string; method?: number; tx?: 'draft' | 'pending' | 'done' | 'cancel' | 'error'; lines: Body[];
+  /** a pending Fawry order's reference, wallet QR or myFawry QR, and myFawry link */
+  ref?: string; qr?: string; link?: string;
+}
 const line = (id: number, extra: Body = {}): Body => ({
   id, item_type: 'online_subscription', course_id: 900, course_name: 'Course 102', group_id: 4, group_name: 'Sat', collection_id: false, collection_name: '',
   description: 'Online Subscription — Course 102 · Sat', quantity: 1, price_unit: 100, amount_subtotal: 100, amount_tax: 14, amount_total: 114, ...extra,
@@ -52,13 +59,16 @@ const ser = (c: FakeCart) => {
     amount_untaxed: sum('amount_subtotal'), amount_tax: sum('amount_tax'), amount_total: sum('amount_total'),
     currency: { id: 1, code: 'EGP', symbol: 'ج.م' }, lines: c.lines, payment_reference: '', payment_method_id: c.method ?? false,
     payment_method_type: m?.method_type ?? '', card_entry_mode: m?.card_entry_mode ?? 'hosted', last_status_message: '',
-    fulfilment_state: c.fulfilment_state ?? '', fulfilment_message: '', transaction_id: false, invoice_id: false, fawry_reference: 'FWR-1',
+    fulfilment_state: c.fulfilment_state ?? '', fulfilment_message: '', transaction_id: false, invoice_id: false, fawry_reference: c.ref ?? 'FWR-1',
     ...serExtra,
   };
 };
 /** the states checkout_cart refuses as cart_locked (mf_lms_cart_call_handler.py:383-387) */
 const FINISHED = ['paid', 'cancelled', 'cancel_confirmed', 'refunded', 'failed'];
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+/** Fawry's live myFawry form (mf_payment_fawry payment_transaction.py:1627-1628); Odoo itself prefixes a raw wallet QR in
+ *  lower case (payable_rail.py:766-778) */
+const PNG_UPPER = 'data:image/PNG;base64,iVBORw0KGgo=';
 /** _mf_serialize_payment_method (MOB call_process.py:61-81), every key */
 const payMethod = (id: number, method_type: string, sequence: number, extra: { card_entry_mode?: string; image?: string } = {}) => ({
   id, name: `Method ${id}`, code: `M${id}`, method_type, card_entry_mode: 'hosted', instructions: `<p>Pay ${id}</p>`, image: PNG, sequence, ...extra,
@@ -85,6 +95,12 @@ let serExtra: Body = {};
 /** what a fresh init answers */
 let initUrl = 'https://pay.test/fawry/1';
 let initStatus = 'redirect';
+/** the internal wallet's balance; null: no wallet */
+let wallet: number | null = 500;
+/** a refcode answer's expiry_at */
+let expiry = '1893456000000';
+/** when set, a P4 init mints and answers this with the cart (the shape tests) */
+let initAnswer: Body | null = null;
 /** while set, init_cart_payment answers only once it resolves: two POSTs overlap */
 let hold: Promise<void> | null = null;
 /** these callnames answer HTTP 502, before Odoo runs them (down) or after (lost): to the BFF both are a timeout */
@@ -186,13 +202,58 @@ const ODOO: Record<string, (d: Body) => Body> = {
     const m = METHODS.find((x) => x.id === ((d['payment_method_id'] as number) || c.method));
     if (!m) return err(400, 'invalid_payment_method');
     c.method = m.id;
+    const t = m.method_type;
     // the hosted URL is one-shot (:688-697)
-    if (c.state === 'payment_pending' && (c.tx === 'draft' || c.tx === 'pending') && m.method_type === 'creditcard') return err(400, 'cannot_resume');
+    if (c.state === 'payment_pending' && (c.tx === 'draft' || c.tx === 'pending') && t === 'creditcard') return err(400, 'cannot_resume');
+    // the resume, before the key check (:193-203, :669-733): the same reference, QR or link, no new Fawry order or push
+    if (c.state === 'payment_pending' && c.tx === 'pending') {
+      if (t === 'refcode' && c.ref) return ok({ status: 'awaiting_offline_payment', reference_number: c.ref, expiry_at: expiry, transaction_id: 900, cart: ser(c) });
+      if (t === 'fawry_mwallet') {
+        return ok(c.qr ? { status: 'awaiting_wallet_scan', wallet_qr: c.qr, transaction_id: 900, cart: ser(c) } : { status: 'awaiting_wallet_approval', transaction_id: 900, cart: ser(c) });
+      }
+      if (t === 'fawry_myfawry') return ok({ status: 'awaiting_myfawry', deep_link: c.link ?? '', qr: c.qr ?? '', transaction_id: 900, cart: ser(c) });
+    }
     if (!d['idempotency_key']) return err(400, 'invalid_payload');
     if (c.state !== 'draft' && c.state !== 'ready_for_payment') return err(400, 'provider_error');
-    Object.assign(c, { state: 'payment_pending', tx: 'draft' });
-    return ok({ status: initStatus, redirect_url: initUrl, transaction_id: 900, cart: ser(c) });
+    if (t === 'creditcard') {
+      Object.assign(c, { state: 'payment_pending', tx: 'draft' });
+      return ok({ status: initStatus, redirect_url: initUrl, transaction_id: 900, cart: ser(c) });
+    }
+    if (initAnswer) {
+      Object.assign(c, { state: 'payment_pending', tx: 'pending' });
+      return ok({ ...initAnswer, cart: ser(c) });
+    }
+    // the debit and the settlement in one savepoint (:764-868); no debit arithmetic: the BFF never shows the balance after
+    if (t === 'mobilewallet') {
+      if (wallet === null) return err(404, 'no_wallet');
+      if (ser(c).amount_total > wallet) return err(400, 'insufficient_balance');
+      Object.assign(c, { state: 'paid', fulfilment_state: 'enrolled', tx: 'done' });
+      return ok({ status: 'paid', transaction_id: 900, wallet_balance: wallet, cart: ser(c) });
+    }
+    // payable_rail.py:656-674, :723-734: R2P normalises +20, 0020 and 20, and needs 01 and 9 digits, before any write
+    const qr = String(d['wallet_subtype'] ?? 'r2p').toLowerCase() === 'qr';
+    if (t === 'fawry_mwallet' && !qr && !/^01\d{9}$/.test(String(d['wallet_phone'] ?? '').replace(/^(\+20|0020|20)(?=1)/, '0'))) return err(400, 'invalid_payload');
+    Object.assign(c, { state: 'payment_pending', tx: 'pending' });
+    const ref = '9661674707';
+    if (t === 'refcode') {
+      c.ref = ref;
+      return ok({
+        status: 'awaiting_offline_payment', reference_number: ref, amount: 114, currency_code: 'EGP', currency_symbol: 'ج.م', expiry_at: expiry,
+        instructions: 'Pay this reference at any Fawry outlet before it expires.', transaction_id: 900, cart: ser(c),
+      });
+    }
+    if (t === 'fawry_mwallet') {
+      if (!qr) return ok({ status: 'awaiting_wallet_approval', transaction_id: 900, cart: ser(c) });
+      c.qr = PNG;
+      return ok({ status: 'awaiting_wallet_scan', wallet_qr: PNG, reference_number: ref, transaction_id: 900, cart: ser(c) });
+    }
+    Object.assign(c, { link: `myfawry://pay?ref=${ref}`, qr: PNG_UPPER });
+    return ok({ status: 'awaiting_myfawry', deep_link: c.link, qr: c.qr, reference_number: ref, transaction_id: 900, cart: ser(c) });
   },
+  // mf_ewallet_call_handler.py :46-94
+  get_wallet_summary: () => (wallet === null ? err(404, 'no_wallet') : ok({
+    wallet_id: 7, name: '1000000771', balance: wallet, current_balance: wallet, currency_symbol: 'ج.م', currency_code: 'EGP', service_type: 'lms',
+  })),
   // :282-348
   poll_cart_payment: (d) => {
     const c = byId(d['cart_id']);
@@ -245,6 +306,9 @@ let app: INestApplication;
 let base = '';
 let dbUp = false;
 let me: ReturnType<typeof browser>;
+/** R3's limiter on a test clock: the file logs in one student, so every test shares its key */
+let clock = Date.now();
+const limiter = new RateLimiter(() => clock);
 
 /** A browser: keeps the session cookie, sends the CSRF header on every non-GET unless told not to. */
 function browser() {
@@ -279,6 +343,7 @@ beforeAll(async () => {
   process.env.MOODLE_URL = url;
   // before the app module loads and env() is cached; 127.0.0.1:3199 is the walk's fake Odoo
   process.env.PAY_HOSTS = 'pay.test,127.0.0.1:3199';
+  process.env.WEB_RAILS = 'creditcard,refcode,fawry_mwallet,fawry_myfawry,mobilewallet';
   const { dbReachable } = await import('./test-env.js');
   dbUp = await dbReachable();
   if (!dbUp) return;
@@ -286,7 +351,7 @@ beforeAll(async () => {
   const { AppModule } = await import('../src/app.module.js');
   const { configureApp } = await import('../src/core/http/app-setup.js');
   const { CatalogService } = await import('../src/catalog/catalog.service.js');
-  const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const mod = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(RateLimiter).useValue(limiter).compile();
   mod.get(CatalogService).offeredIds = async () => [102, 103];
   app = configureApp(mod.createNestApplication());
   await app.listen(0, '127.0.0.1');
@@ -301,6 +366,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  clock += 2 * 86_400_000; // every window of the previous test has ended
   calls.length = 0;
   carts = [];
   nextCart = 50;
@@ -311,6 +377,9 @@ beforeEach(() => {
   serExtra = {};
   initUrl = 'https://pay.test/fawry/1';
   initStatus = 'redirect';
+  wallet = 500;
+  expiry = '1893456000000';
+  initAnswer = null;
   hold = null;
   down = new Set();
   lost = new Set();
@@ -483,7 +552,7 @@ describe('cart: add', () => {
     expect(await status()).toEqual([502, 'upstream_unavailable', undefined]);
     down = new Set();
     sub = { ...SUB, course: null };
-    expect(await status()).toEqual([502, 'upstream_error', undefined]);
+    expect(await status()).toEqual([502, 'upstream_error', { reason: 'unexpected_answer' }]);
   });
 });
 
@@ -626,8 +695,8 @@ describe('cart: checkout', () => {
     const r = await me.get('/api/cart/checkout?lang=en');
     expect(r.status).toBe(200);
     expect((r.json['cart'] as Body)['id']).toBe(42);
-    // F5(ii): the hosted cards only, until P4 adds a rail with its pay page
-    expect(r.json['methods']).toEqual([12, 1].map((id) => ({
+    // F5(ii): the hosted cards and the four P4 rails (all in WEB_RAILS here), never the native card, Apple Pay or tadreb*
+    expect(r.json['methods']).toEqual([12, 5, 1, 7, 3, 4].map((id) => ({
       id, name: `Method ${id}`, method_type: METHODS.find((m) => m.id === id)!.method_type, instructions: `<p>Pay ${id}</p>`, image: id === 12 ? '' : PNG,
     })));
     expect(names()).toEqual(['get_cart_summary', 'checkout_cart']);
@@ -675,10 +744,10 @@ describe('cart: checkout', () => {
     expect(carts[0]!.method).toBe(1);
   });
 
-  it('a method the web does not offer (native card, the P4 rails, Apple Pay, wallet, code, empty, unknown, absent): 409, no select', async (ctx) => {
+  it('a method the web does not offer (native card, Apple Pay, tadrebwallet, code, empty, unknown, absent): 409, no select', async (ctx) => {
     if (!dbUp) return ctx.skip();
     draft42();
-    for (const id of [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 99]) {
+    for (const id of [2, 6, 8, 9, 10, 11, 99]) {
       calls.length = 0;
       expect(refusal(await pick(id)), String(id)).toEqual([409, 'conflict', { reason: 'invalid_payment_method' }]);
       expect(names()).toEqual(['checkout_cart']);
@@ -756,7 +825,7 @@ describe('cart: pay (P3)', () => {
   it('gate (a): no method, a method that is not a number, or a body naming the cart or the Odoo key: 422, no Odoo call', async (ctx) => {
     if (!dbUp) return ctx.skip();
     draft42();
-    for (const b of [{}, { method: '1' }, { method: 1, cart_id: 42 }, { method: 1, payment_method_id: 1 }]) {
+    for (const b of [{ rail: 'creditcard' }, { method: '1', rail: 'creditcard' }, { method: 1, rail: 'creditcard', cart_id: 42 }, { method: 1, rail: 'creditcard', payment_method_id: 1 }]) {
       expect((await pay(b)).status, JSON.stringify(b)).toBe(422);
     }
     expect(calls).toEqual([]);
@@ -765,9 +834,9 @@ describe('cart: pay (P3)', () => {
   it('gate (b): a method the web does not offer is 409 invalid_payment_method after checkout_cart, with no init', async (ctx) => {
     if (!dbUp) return ctx.skip();
     draft42();
-    for (const id of [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 99]) {
+    for (const id of [2, 6, 8, 9, 10, 11, 99]) {
       calls.length = 0;
-      expect(refusal(await pay({ method: id })), String(id)).toEqual([409, 'conflict', { reason: 'invalid_payment_method' }]);
+      expect(refusal(await pay({ method: id, rail: 'creditcard' })), String(id)).toEqual([409, 'conflict', { reason: 'invalid_payment_method' }]);
       expect(names()).toEqual(['checkout_cart']);
     }
   });
@@ -776,7 +845,7 @@ describe('cart: pay (P3)', () => {
     if (!dbUp) return ctx.skip();
     // the app's native card, stored on a draft: Odoo's init would fall back to it (D6)
     carts.push({ id: 42, state: 'draft', method: 2, lines: [line(7)] });
-    const r = await pay({ method: 1 });
+    const r = await pay({ method: 1, rail: 'creditcard' });
     expect(r.status).toBe(200);
     expect(names()).toEqual(['checkout_cart', 'init_cart_payment']);
     expect(sent('init_cart_payment')).toMatchObject({ cart_id: 42, payment_method_id: 1, moodle_user_id: 77 });
@@ -790,7 +859,7 @@ describe('cart: pay (P3)', () => {
     for (const state of ['payment_pending', 'ready_for_payment']) {
       carts = [{ id: 42, state, method: 2, lines: [line(7)] }];
       calls.length = 0;
-      expect(refusal(await pay({ method: 1 })), state).toEqual([409, 'conflict', { reason: 'payment_in_progress', cart_id: 42 }]);
+      expect(refusal(await pay({ method: 1, rail: 'creditcard' })), state).toEqual([409, 'conflict', { reason: 'payment_in_progress', cart_id: 42 }]);
       expect(names()).toEqual(['checkout_cart']);
       expect(carts[0]!.method).toBe(2);
     }
@@ -799,7 +868,7 @@ describe('cart: pay (P3)', () => {
   it("a pending hosted card with the same method reaches Odoo, whose cannot_resume comes back as 409", async (ctx) => {
     if (!dbUp) return ctx.skip();
     hosted42('payment_pending', { tx: 'draft' });
-    expect(refusal(await pay({ method: 1 }))).toEqual([409, 'conflict', { reason: 'cannot_resume' }]);
+    expect(refusal(await pay({ method: 1, rail: 'creditcard' }))).toEqual([409, 'conflict', { reason: 'cannot_resume' }]);
     expect(inits()).toHaveLength(1);
   });
 
@@ -808,7 +877,7 @@ describe('cart: pay (P3)', () => {
     draft42();
     let release = () => {};
     hold = new Promise<void>((r) => (release = r));
-    const both = [pay({ method: 1 }), pay({ method: 1 })];
+    const both = [pay({ method: 1, rail: 'creditcard' }), pay({ method: 1, rail: 'creditcard' })];
     // the other one waits on Odoo's init, so the first to answer is the refused one
     expect(refusal(await Promise.race(both))).toEqual([409, 'conflict', { reason: 'payment_in_progress', cart_id: 42 }]);
     release();
@@ -816,7 +885,7 @@ describe('cart: pay (P3)', () => {
     expect(inits()).toHaveLength(1);
     hold = null;
     calls.length = 0;
-    await pay({ method: 1 });
+    await pay({ method: 1, rail: 'creditcard' });
     expect(names()[0]).toBe('checkout_cart');
   });
 
@@ -824,9 +893,9 @@ describe('cart: pay (P3)', () => {
     if (!dbUp) return ctx.skip();
     draft42();
     refuse = { init_cart_payment: err(400, 'provider_error') };
-    expect(refusal(await pay({ method: 1 }))).toEqual([409, 'conflict', { reason: 'provider_error' }]);
+    expect(refusal(await pay({ method: 1, rail: 'creditcard' }))).toEqual([409, 'conflict', { reason: 'provider_error' }]);
     refuse = {};
-    expect((await pay({ method: 1 })).status).toBe(200);
+    expect((await pay({ method: 1, rail: 'creditcard' })).status).toBe(200);
     const [a, b] = inits().map((c) => c['idempotency_key']);
     expect([a, b]).toEqual([expect.stringMatching(UUID), expect.stringMatching(UUID)]);
     expect(a).not.toBe(b);
@@ -841,7 +910,7 @@ describe('cart: pay (P3)', () => {
       carts = [];
       draft42();
       initUrl = url;
-      const r = await pay({ method: 1 });
+      const r = await pay({ method: 1, rail: 'creditcard' });
       expect([r.status, r.json.code], url).toEqual(status === 200 ? [200, undefined] : [502, 'upstream_error']);
     }
     // the last case (a host outside PAY_HOSTS): the page offers Cancel payment
@@ -855,7 +924,7 @@ describe('cart: pay (P3)', () => {
       carts = [];
       draft42();
       initStatus = st;
-      const r = await pay({ method: 1 });
+      const r = await pay({ method: 1, rail: 'creditcard' });
       expect([r.status, r.json.code], st).toEqual([502, 'upstream_error']);
       expect(JSON.stringify(r.json)).not.toContain('pay.test/3ds');
     }
@@ -871,11 +940,11 @@ describe('cart: pay (P3)', () => {
     ];
     for (const [e, want] of cases) {
       refuse = { init_cart_payment: e };
-      expect(refusal(await pay({ method: 1 })), String(e['error_key'])).toEqual(want);
+      expect(refusal(await pay({ method: 1, rail: 'creditcard' })), String(e['error_key'])).toEqual(want);
     }
     refuse = {};
     lost.add('init_cart_payment');
-    expect(refusal(await pay({ method: 1 }))).toEqual([503, 'upstream_in_doubt', undefined]);
+    expect(refusal(await pay({ method: 1, rail: 'creditcard' }))).toEqual([503, 'upstream_in_doubt', undefined]);
   });
 });
 
@@ -900,9 +969,9 @@ describe('cart: poll, cancel, recreate and the cart by id (P3)', () => {
     expect(refusal(await post('poll'))).toEqual([503, 'upstream_in_doubt', undefined]);
   });
 
-  it('web_resumable: only a pending hosted card (F5(ii)); a native card, a P4 rail or no method is false', async (ctx) => {
+  it('web_resumable: a pending hosted card or P4 rail in WEB_RAILS (F5(ii)); a native card, tadrebwallet or no method is false', async (ctx) => {
     if (!dbUp) return ctx.skip();
-    for (const [method, want] of [[1, true], [2, false], [3, false], [0, false]] as const) {
+    for (const [method, want] of [[1, true], [2, false], [3, true], [4, true], [5, true], [7, true], [8, false], [0, false]] as const) {
       carts = [{ id: 42, state: method ? 'payment_pending' : 'draft', ...(method ? { method } : {}), lines: [line(7)] }];
       expect((await me.get('/api/cart')).json['cart'], String(method)).toMatchObject({ web_resumable: want });
     }
@@ -962,7 +1031,7 @@ describe('cart: poll, cancel, recreate and the cart by id (P3)', () => {
     draft42();
     let release = () => {};
     hold = new Promise<void>((r) => (release = r));
-    const p = me.post('/api/cart/42/pay', { method: 1 });
+    const p = me.post('/api/cart/42/pay', { method: 1, rail: 'creditcard' });
     await vi.waitFor(() => expect(names()).toContain('init_cart_payment'));
     expect(refusal(await me.post('/api/cart/41/recreate', undefined))).toEqual([409, 'conflict', { reason: 'payment_in_progress', cart_id: 42 }]);
     expect(names()).not.toContain('recreate_cart');
@@ -990,9 +1059,9 @@ describe('cart: poll, cancel, recreate and the cart by id (P3)', () => {
     if (!dbUp) return ctx.skip();
     draft42();
     for (const p of ['pay', 'poll', 'cancel', 'recreate']) {
-      const r = await me.post(`/api/cart/42/${p}`, { method: 1 }, false);
+      const r = await me.post(`/api/cart/42/${p}`, { method: 1, rail: 'creditcard' }, false);
       expect([r.status, r.json.code], p).toEqual([403, 'csrf_header_missing']);
-      const x = await browser().post(`/api/cart/42/${p}`, { method: 1 });
+      const x = await browser().post(`/api/cart/42/${p}`, { method: 1, rail: 'creditcard' });
       expect([x.status, x.json.code], p).toEqual([401, 'login_required']);
     }
     expect((await browser().get('/api/cart/42')).status).toBe(401);
@@ -1008,7 +1077,382 @@ describe('cart: poll, cancel, recreate and the cart by id (P3)', () => {
     expect(r.status).toBe(200);
     expect(r.json['cart']).toMatchObject({ payment_method_id: false, payment_method_type: '', card_entry_mode: '', fulfilment_state: '', fawry_reference: '', web_resumable: false });
     calls.length = 0;
-    expect(refusal(await me.post('/api/cart/42/pay', { method: 1 }))).toEqual([409, 'conflict', { reason: 'payment_in_progress', cart_id: 42 }]);
+    expect(refusal(await me.post('/api/cart/42/pay', { method: 1, rail: 'creditcard' }))).toEqual([409, 'conflict', { reason: 'payment_in_progress', cart_id: 42 }]);
     expect(names()).not.toContain('init_cart_payment');
+  });
+});
+
+describe('cart: the P4 rails (refcode, the Fawry wallet, myFawry, the internal wallet)', () => {
+  const pay = (b: Body) => me.post('/api/cart/42/pay', b);
+  const inits = () => calls.filter((c) => c['callname'] === 'init_cart_payment');
+  const keys = (r: { json: Body }) => Object.keys(r.json).sort();
+  const UNEXPECTED = [502, 'upstream_error', { reason: 'unexpected_answer' }];
+  const REF = { method: 3, rail: 'refcode' };
+  const R2P = { method: 4, rail: 'fawry_mwallet', wallet_subtype: 'r2p', wallet_phone: '01012345678' };
+  const QR = { ...R2P, wallet_subtype: 'qr' };
+  const MYF = { method: 5, rail: 'fawry_myfawry' };
+  const WAL = { method: 7, rail: 'mobilewallet' };
+  /** a new draft 42: an init locks the one before */
+  const fresh = () => {
+    carts = [];
+    draft42();
+  };
+  /** every Nest logger line written while fn runs (the cart's, the Odoo client's), passed through */
+  const logs = async (fn: () => Promise<unknown>): Promise<unknown[][]> => {
+    const spies = [vi.spyOn(Logger.prototype, 'log'), vi.spyOn(Logger.prototype, 'warn'), vi.spyOn(Logger.prototype, 'error')];
+    try {
+      await fn();
+      return spies.flatMap((s) => s.mock.calls as unknown[][]);
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+  };
+  const dropped = (l: unknown[][]) => l.map((c) => c[0] as Body).filter((x) => x?.['msg'] === 'pay: dropped');
+
+  it('refcode: the select and the init pass; the init carries no wallet key and no stray key', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    expect((await me.put('/api/cart/42/method', { method: 3 })).status).toBe(200);
+    expect((await pay(REF)).status).toBe(200);
+    expect(Object.keys(sent('init_cart_payment')!).sort()).toEqual([
+      'callname', 'cart_id', 'device_token', 'idempotency_key', 'lang', 'moodle_user_id', 'payment_method_id', 'platform', 'schema_version',
+    ]);
+  });
+
+  it('the card, refcode, myFawry and the internal wallet send no wallet keys, whatever the body holds', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    for (const b of [{ method: 1, rail: 'creditcard' }, REF, MYF, WAL]) {
+      fresh();
+      calls.length = 0;
+      expect((await pay({ ...b, wallet_subtype: 'r2p', wallet_phone: '01012345678' })).status, String(b.rail)).toBe(200);
+      expect(Object.keys(sent('init_cart_payment')!).filter((k) => k.startsWith('wallet')), String(b.rail)).toEqual([]);
+    }
+  });
+
+  it('refcode: the answer is the status, the reference, expiry_ms and the cart; the expiry is parsed here, else null', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const rows: [string, number | null][] = [
+      ['1893456000000', 1893456000000], ['1893456000', 1893456000000], ['2030-01-01 00:00:00', 1893456000000], ['2030-01-01 00:00:00.123456', 1893456000000],
+      ['', null], ['soon', null], ['18934560000', null], ['2030-01-01T00:00:00+02:00', null], ['2030-01-01T00:00:00Z', null], ['2030-01-01 00:00:00x', null],
+    ];
+    for (const [raw, want] of rows) {
+      fresh();
+      expiry = raw;
+      const r = await pay(REF);
+      expect([r.status, keys(r), r.json['expiry_ms']], raw).toEqual([200, ['cart', 'expiry_ms', 'reference_number', 'status'], want]);
+      // Odoo's instructions (the same English in every language, F2) never reach the browser
+      expect(r.json, raw).toMatchObject({ status: 'awaiting_offline_payment', reference_number: '9661674707', cart: { state: 'payment_pending', fawry_reference: '9661674707' } });
+    }
+  });
+
+  it("refcode: a reference outside letters, digits and dashes, or over 64, is a 502; a cart's fawry_reference outside them reads ''", async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    for (const ref of ['', '<b>1</b>', '1'.repeat(65)]) {
+      fresh();
+      initAnswer = { status: 'awaiting_offline_payment', reference_number: ref, expiry_at: expiry };
+      expect(refusal(await pay(REF)), ref).toEqual(UNEXPECTED);
+    }
+    carts = [{ id: 42, state: 'payment_pending', method: 3, tx: 'pending', ref: '<x>', lines: [line(7)] }];
+    expect((await me.get('/api/cart')).json['cart']).toMatchObject({ fawry_reference: '' });
+    expect((await me.get('/api/cart/42')).json['cart']).toMatchObject({ fawry_reference: '' });
+  });
+
+  it('refcode: a hosted-page answer (express checkout) is 502 refcode_redirect, and no URL reaches the browser', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    initAnswer = { status: 'redirect', redirect_url: 'https://pay.test/fawry/9', transaction_id: 900 };
+    const r = await pay(REF);
+    expect(refusal(r)).toEqual([502, 'upstream_error', { reason: 'refcode_redirect' }]);
+    expect(JSON.stringify(r.json)).not.toContain('pay.test');
+  });
+
+  it('the Fawry wallet, R2P: both wallet fields reach Odoo; the answer is the status and the cart', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    const r = await pay(R2P);
+    expect([r.status, keys(r), r.json['status']]).toEqual([200, ['cart', 'status'], 'awaiting_wallet_approval']);
+    expect(sent('init_cart_payment')).toMatchObject({ payment_method_id: 4, wallet_subtype: 'r2p', wallet_phone: '01012345678' });
+  });
+
+  it('the Fawry wallet, QR: no number reaches Odoo; the QR is a PNG data URI or the answer is a 502, and the log names only its kind', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    let r = await pay(QR);
+    expect([r.status, keys(r), r.json['wallet_qr']]).toEqual([200, ['cart', 'status', 'wallet_qr'], PNG]);
+    expect(sent('init_cart_payment')).toMatchObject({ wallet_subtype: 'qr' });
+    expect(sent('init_cart_payment')).not.toHaveProperty('wallet_phone');
+    fresh();
+    initAnswer = { status: 'awaiting_wallet_scan', wallet_qr: PNG_UPPER, reference_number: '9661674707', transaction_id: 900 };
+    r = await pay(QR);
+    expect([r.status, keys(r), r.json['wallet_qr']]).toEqual([200, ['cart', 'status', 'wallet_qr'], PNG_UPPER]);
+    // [the QR, what the log may say, a part of the value it must not]
+    const bad: [string, Body, string][] = [
+      ['data:image/svg+xml;base64,PHN2Zz4=', { kind: 'data:image/svg+xml' }, 'PHN2Zz4'],
+      ['https://cdn.test/qr.png?ref=9661674707', { kind: 'https:', host: 'cdn.test' }, '9661674707'],
+      ['data:image/png;base64,R0lGODlhAQABAA==', { kind: 'data:image/png' }, 'R0lGOD'],
+      [`data:image/png;base64,iVBORw0KGgo${'A'.repeat(65_526)}`, { kind: 'data:image/png' }, 'iVBORw0KGgoAAAA'], // 65 537 characters of base64
+      ['data:,iVBORw0KGgo=', { kind: 'data:' }, 'iVBORw0KGgo'],
+    ];
+    for (const [qr, want, secret] of bad) {
+      fresh();
+      initAnswer = { status: 'awaiting_wallet_scan', wallet_qr: qr };
+      const l = await logs(async () => (r = await pay(QR)));
+      expect(refusal(r), secret).toEqual(UNEXPECTED);
+      expect(dropped(l), secret).toEqual([{ msg: 'pay: dropped', field: 'wallet_qr', host: undefined, ...want }]);
+      expect(JSON.stringify(l), secret).not.toContain(secret);
+    }
+  });
+
+  it('the pay body: a number not 01 and 9 Latin digits, an upper-case subtype, an unknown key, no rail or a page-less rail is 422; no Odoo call', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    for (const b of [
+      { ...R2P, wallet_phone: '+201012345678' }, { ...R2P, wallet_phone: '0101234567' }, { ...R2P, wallet_phone: '٠١٠١٢٣٤٥٦٧٨' },
+      { ...R2P, wallet_subtype: 'QR' }, { ...R2P, phone: '01012345678' }, { method: 4 }, { method: 8, rail: 'tadrebwallet' },
+    ]) expect((await pay(b)).status, JSON.stringify(b)).toBe(422);
+    expect(calls).toEqual([]);
+  });
+
+  it('no log line, 422 body or Odoo-client log holds the wallet number', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    const bodies: unknown[] = [];
+    const l = await logs(async () => {
+      expect((await pay(R2P)).status).toBe(200);
+      for (const n of ['+201012345678', '٠١٠١٢٣٤٥٦٧٨', '0101234567']) bodies.push((await pay({ ...R2P, wallet_phone: n })).json);
+    });
+    expect(l.length).toBeGreaterThan(0); // the Odoo client's lines at least
+    const text = JSON.stringify([l, bodies]);
+    for (const n of ['101234567', '١٠١٢٣٤٥٦٧']) expect(text).not.toContain(n);
+  });
+
+  it('myFawry: the myfawry: link or an https link on a PAY_HOSTS host passes; any other link or an https QR becomes empty; both empty is a 502', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const FOUR = ['cart', 'deep_link', 'qr', 'status'];
+    draft42();
+    let r = await pay(MYF);
+    // Fawry's upper-case data:image/PNG comes back byte for byte
+    expect([r.status, keys(r), r.json['deep_link'], r.json['qr']]).toEqual([200, FOUR, 'myfawry://pay?ref=9661674707', PNG_UPPER]);
+    const rows: [Body, Body][] = [
+      [{ deep_link: 'myfawry://pay?ref=1', qr: PNG }, { deep_link: 'myfawry://pay?ref=1', qr: PNG }],
+      [{ deep_link: 'https://pay.test/myfawry/1', qr: PNG }, { deep_link: 'https://pay.test/myfawry/1', qr: PNG }],
+      [{ deep_link: 'javascript:alert(1)', qr: PNG }, { deep_link: '', qr: PNG }],
+      [{ deep_link: 'intent://x', qr: PNG }, { deep_link: '', qr: PNG }],
+      [{ deep_link: 'https://evil.test/x', qr: PNG }, { deep_link: '', qr: PNG }],
+      [{ deep_link: 'myfawry://pay?ref=1', qr: 'https://pay.test/qr.png' }, { deep_link: 'myfawry://pay?ref=1', qr: '' }],
+      [{ deep_link: 'myfawry://pay?ref=1' }, { deep_link: 'myfawry://pay?ref=1', qr: '' }],
+    ];
+    for (const [answer, want] of rows) {
+      fresh();
+      initAnswer = { status: 'awaiting_myfawry', ...answer, reference_number: '9661674707', transaction_id: 900 };
+      r = await pay(MYF);
+      expect([r.status, keys(r)], JSON.stringify(answer)).toEqual([200, FOUR]);
+      expect(r.json, JSON.stringify(answer)).toMatchObject(want);
+    }
+    for (const answer of [{ deep_link: 'javascript:alert(1)', qr: 'https://pay.test/qr.png' }, { deep_link: '', qr: '' }]) {
+      fresh();
+      initAnswer = { status: 'awaiting_myfawry', ...answer };
+      expect(refusal(await pay(MYF)), JSON.stringify(answer)).toEqual(UNEXPECTED);
+    }
+  });
+
+  it('a status that does not fit the method is 502 unexpected_answer; a webhook-settled paid fits the Fawry wallet and myFawry', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const rows: [Body, Body][] = [
+      [REF, { status: 'awaiting_wallet_approval' }],
+      [R2P, { status: 'awaiting_myfawry', deep_link: 'myfawry://pay?ref=1', qr: PNG }],
+      [MYF, { status: 'awaiting_offline_payment', reference_number: '9661674707', expiry_at: expiry }],
+      [WAL, { status: 'awaiting_wallet_approval' }],
+    ];
+    for (const [b, answer] of rows) {
+      fresh();
+      initAnswer = answer;
+      expect(refusal(await pay(b)), `${b['rail']} ${answer['status']}`).toEqual(UNEXPECTED);
+    }
+    initUrl = 'https://pay.test/3ds';
+    for (const st of ['paid', 'redirect_3ds']) {
+      fresh();
+      initStatus = st;
+      expect(refusal(await pay({ method: 1, rail: 'creditcard' })), st).toEqual(UNEXPECTED);
+    }
+    // payable_rail.py:782-787, :888-893
+    initAnswer = { status: 'paid', transaction_id: 900 };
+    for (const b of [R2P, MYF]) {
+      fresh();
+      const r = await pay(b);
+      expect([r.status, keys(r)], String(b.rail)).toEqual([200, ['cart', 'status']]);
+    }
+  });
+
+  it('the internal wallet: paid and the cart only; insufficient_balance and no_wallet are 409 with that reason', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    const r = await pay(WAL);
+    expect([r.status, keys(r)]).toEqual([200, ['cart', 'status']]);
+    expect(r.json).toMatchObject({ status: 'paid', cart: { id: 42, state: 'paid', fulfilment_state: 'enrolled' } });
+    for (const [w, reason] of [[100, 'insufficient_balance'], [null, 'no_wallet']] as const) {
+      fresh();
+      wallet = w;
+      expect(refusal(await pay(WAL)), reason).toEqual([409, 'conflict', { reason }]);
+      expect(carts[0]!.state).toBe('draft');
+    }
+  });
+
+  it('the resume: a pending refcode, Fawry-wallet or myFawry cart of the same method gets its own reference, QR or link again; no new order', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const rows: [Body, Partial<FakeCart>, Body][] = [
+      [REF, { ref: 'FWR-77' }, { status: 'awaiting_offline_payment', reference_number: 'FWR-77', expiry_ms: 1893456000000 }],
+      [{ method: 4, rail: 'fawry_mwallet' }, { qr: PNG_UPPER }, { status: 'awaiting_wallet_scan', wallet_qr: PNG_UPPER }],
+      [{ method: 4, rail: 'fawry_mwallet' }, {}, { status: 'awaiting_wallet_approval' }],
+      [MYF, { link: 'myfawry://pay?ref=77', qr: PNG }, { status: 'awaiting_myfawry', deep_link: 'myfawry://pay?ref=77', qr: PNG }],
+    ];
+    for (const [b, seed, want] of rows) {
+      carts = [{ id: 42, state: 'payment_pending', method: b['method'] as number, tx: 'pending', lines: [line(7)], ...seed }];
+      calls.length = 0;
+      const r = await pay(b);
+      expect([r.status, r.json], JSON.stringify(seed)).toMatchObject([200, want]);
+      expect(names()).toEqual(['checkout_cart', 'init_cart_payment']);
+      // the seeded order is still the one: the fake's mint would have replaced it
+      expect(carts).toEqual([expect.objectContaining({ state: 'payment_pending', tx: 'pending', ...seed })]);
+    }
+  });
+
+  it("gate (d): a pending refcode cart and the Fawry wallet's pick is 409 payment_in_progress, with no init", async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    carts = [{ id: 42, state: 'payment_pending', method: 3, tx: 'pending', ref: 'FWR-77', lines: [line(7)] }];
+    expect(refusal(await pay(R2P))).toEqual([409, 'conflict', { reason: 'payment_in_progress', cart_id: 42 }]);
+    expect(names()).toEqual(['checkout_cart']);
+    expect(carts[0]!.method).toBe(3);
+  });
+
+  it('WEB_RAILS unset (the card only, R5, production until P7): checkout, select, pay and web_resumable drop the four P4 rails', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const { env } = await import('../src/config/env.js');
+    const e = env();
+    const keep = e.WEB_RAILS;
+    e.WEB_RAILS = ['creditcard']; // parseEnv's default (guards.spec.ts); onWeb reads env() per call
+    try {
+      draft42();
+      expect(((await me.get('/api/cart/checkout?lang=en')).json['methods'] as Body[]).map((m) => m['id'])).toEqual([12, 1]);
+      // each with its own rail: the 409 then comes from WEB_RAILS, not from the rail check (R2P's comes before R3)
+      for (const b of [REF, R2P, MYF, WAL]) {
+        calls.length = 0;
+        expect(refusal(await me.put('/api/cart/42/method', { method: b.method })), b.rail).toEqual([409, 'conflict', { reason: 'invalid_payment_method' }]);
+        expect(names()).toEqual(['checkout_cart']);
+        calls.length = 0;
+        expect(refusal(await pay(b)), b.rail).toEqual([409, 'conflict', { reason: 'invalid_payment_method' }]);
+        expect(names()).toEqual(['checkout_cart']);
+      }
+      for (const [method, want] of [[1, true], [3, false], [4, false], [5, false], [7, false]] as const) {
+        carts = [{ id: 42, state: 'payment_pending', method, lines: [line(7)] }];
+        expect((await me.get('/api/cart')).json['cart'], String(method)).toMatchObject({ web_resumable: want });
+      }
+    } finally {
+      e.WEB_RAILS = keep;
+    }
+  });
+
+  it("GET /api/cart/wallet: the balance and its symbol only, for the session's student; no wallet is 409; a lost answer is 502 (a read)", async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    const r = await me.get('/api/cart/wallet?lang=en');
+    expect([r.status, r.json]).toEqual([200, { balance: 500, currency_symbol: 'ج.م' }]);
+    expect(Object.keys(sent('get_wallet_summary')!).sort()).toEqual(['callname', 'device_token', 'lang', 'moodle_user_id', 'platform', 'schema_version']);
+    expect(sent('get_wallet_summary')).toMatchObject({ moodle_user_id: 77, lang: 'en_US' });
+    wallet = null;
+    expect(refusal(await me.get('/api/cart/wallet'))).toEqual([409, 'conflict', { reason: 'no_wallet' }]);
+    wallet = 500;
+    lost.add('get_wallet_summary');
+    expect(refusal(await me.get('/api/cart/wallet'))).toEqual([502, 'upstream_unavailable', undefined]);
+    calls.length = 0;
+    expect((await browser().get('/api/cart/wallet')).status).toBe(401);
+    expect(calls).toEqual([]);
+  });
+
+  it('R3: three wallet-number pushes per 15 minutes and ten a day, per student across carts; a QR init, a resume and a 409 are not counted; a refused one sends no init', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    // each push on a new cart, as Start over makes one (recreate_cart): the count is the student's, not the cart's
+    let id = 60;
+    const r2p = () => {
+      carts = [{ id: ++id, state: 'draft', lines: [line(7)] }];
+      return me.post(`/api/cart/${id}/pay`, R2P);
+    };
+    // the rail check and gate (d) come before hit (p4-plan.md §2 Routes, 5): were either counted, the third push below would be 429
+    fresh();
+    expect(refusal(await pay({ ...R2P, method: 3 }))).toEqual([409, 'conflict', { reason: 'invalid_payment_method' }]);
+    carts = [{ id: 42, state: 'payment_pending', method: 3, tx: 'pending', ref: 'FWR-77', lines: [line(7)] }];
+    expect(refusal(await pay(R2P))).toEqual([409, 'conflict', { reason: 'payment_in_progress', cart_id: 42 }]);
+    expect((await r2p()).status).toBe(200);
+    fresh();
+    expect((await pay(QR)).status).toBe(200);
+    expect((await r2p()).status).toBe(200);
+    // the page resumes a pending R2P order without the number
+    expect((await me.post(`/api/cart/${id}/pay`, { method: 4, rail: 'fawry_mwallet' })).status).toBe(200);
+    expect((await r2p()).status).toBe(200);
+    calls.length = 0;
+    expect(refusal(await r2p())).toEqual([429, 'too_many_attempts', { retry_after: 900 }]);
+    expect(names()).toEqual(['checkout_cart']);
+    clock += 15 * 60_000 + 1000;
+    expect((await r2p()).status).toBe(200);
+    // pushes 5 to 10, in batches of three 15 minutes apart; the eleventh waits for the day
+    for (let n = 5; n <= 10; n++) {
+      if (n === 7 || n === 10) clock += 15 * 60_000 + 1000;
+      expect((await r2p()).status, String(n)).toBe(200);
+    }
+    const day = await r2p();
+    expect([day.status, day.json.code]).toEqual([429, 'too_many_attempts']);
+    expect(day.json.details!['retry_after']).toBeGreaterThan(900);
+  });
+
+  it('two wallet POSTs at once: one init (one debit); the other is 409 payment_in_progress', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    let release = () => {};
+    hold = new Promise<void>((r) => (release = r));
+    const both = [pay(WAL), pay(WAL)];
+    expect(refusal(await Promise.race(both))).toEqual([409, 'conflict', { reason: 'payment_in_progress', cart_id: 42 }]);
+    release();
+    expect((await Promise.all(both)).map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(inits()).toHaveLength(1);
+  });
+
+  it("Start over's calls (R1): cancel the pending refcode cart, then recreate: a new draft with the same lines and no method", async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    carts = [{ id: 42, state: 'payment_pending', method: 3, tx: 'pending', ref: '9661674707', lines: [line(7)] }];
+    expect((await me.post('/api/cart/42/cancel', undefined)).json).toEqual({ outcome: 'go' });
+    const r = await me.post('/api/cart/42/recreate', undefined);
+    expect(r.status).toBe(200);
+    expect(names()).toEqual(['cancel_cart_payment', 'get_cart_summary', 'recreate_cart']);
+    expect(r.json['cart']).toMatchObject({ id: 50, state: 'draft', payment_method_id: false, lines: [expect.objectContaining({ description: line(7)['description'], amount_total: 114 })] });
+  });
+
+  it("the rail check: the wallet's method under another page's rail is 409 invalid_payment_method; no init, the cart stays a draft", async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    for (const rail of ['refcode', 'creditcard']) {
+      calls.length = 0;
+      expect(refusal(await pay({ method: 7, rail })), rail).toEqual([409, 'conflict', { reason: 'invalid_payment_method' }]);
+      expect(names()).toEqual(['checkout_cart']);
+    }
+    expect(carts[0]!.state).toBe('draft');
+  });
+
+  it('a lost wallet init is 503 in doubt; Pay again on the paid cart is 409 invalid_cart, with no second init', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    lost.add('init_cart_payment');
+    expect(refusal(await pay(WAL))).toEqual([503, 'upstream_in_doubt', undefined]);
+    expect(carts[0]!.state).toBe('paid');
+    lost.clear();
+    calls.length = 0;
+    expect(refusal(await pay(WAL))).toEqual([409, 'conflict', { reason: 'invalid_cart' }]);
+    expect(names()).toEqual(['checkout_cart']);
+  });
+
+  it("Odoo's keyless 500 on init stays a 502 with no reason, unlike an answer of the wrong shape", async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    // the gateway's "Internal server error." (mf_mobile_app_base handel_call.py :160-166)
+    refuse = { init_cart_payment: { code: 500, status: 'error', message: 'Internal server error.' } };
+    expect(refusal(await pay(REF))).toEqual([502, 'upstream_error', undefined]);
   });
 });

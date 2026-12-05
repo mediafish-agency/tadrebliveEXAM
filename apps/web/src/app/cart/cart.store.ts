@@ -7,7 +7,10 @@ import { type Observable, firstValueFrom } from 'rxjs';
 import { type ApiError, apiError } from '../core/api';
 import { I18nService } from '../core/i18n';
 import { Session } from '../core/session';
-import { type AddRequest, type Added, type Cart, type CartLine, type CheckoutView, type PayStart, addErrorKey, addedToastKey, afterAddError, selectErrorKey, whenGone } from './cart';
+import {
+  type AddRequest, type Added, type Cart, type CartLine, type CheckoutView, type PayExtra, type PayStart, type Wallet, active, addErrorKey, addedToastKey,
+  afterAddError, selectErrorKey, whenGone,
+} from './cart';
 
 /**
  * The student's cart, the app's MfCart and MfCartHelper (APP core/features/cart/services) over /api/cart: nothing is
@@ -179,13 +182,17 @@ export class CartStore {
     }
   }
 
-  /** APP pay-card.ts startHostedPayment (:515-550): the answer's cart is now locked; null after a logout; throws the ApiError */
-  async pay(cartId: number, method: number): Promise<PayStart | null> {
+  /**
+   * APP cart.ts initPayment (:636-668): `rail` is the page's own (the BFF refuses a method of another type), `extra` the
+   * Fawry wallet's fields. The answer's cart is locked, or paid (the wallet), which leaves the badge as poll() does.
+   * null after a logout; throws the ApiError.
+   */
+  async pay(cartId: number, method: number, rail: string, extra: PayExtra = {}): Promise<PayStart | null> {
     const gen = this.gen;
     try {
-      const r = await firstValueFrom(this.http.post<PayStart>(this.url(`/${cartId}/pay`), { method }));
+      const r = await firstValueFrom(this.http.post<PayStart>(this.url(`/${cartId}/pay`), { method, rail, ...extra }));
       if (gen !== this.gen) return null;
-      this.set(r.cart);
+      this.set(active(r.cart.state) ? r.cart : null);
       return r;
     } catch (e) {
       if (gen === this.gen) throw this.err(e);
@@ -203,7 +210,7 @@ export class CartStore {
       const r = await firstValueFrom(this.http.post<{ cart: Cart }>(this.url(`/${cartId}/poll`), {}));
       if (gen !== this.gen) return null;
       // a poll answered after a cancel, a load or a new draft must not bring the old cart back
-      if (this.cart()?.id === cartId) this.set(['draft', 'ready_for_payment', 'payment_pending'].includes(r.cart.state) ? r.cart : null);
+      if (this.cart()?.id === cartId) this.set(active(r.cart.state) ? r.cart : null);
       return r.cart;
     } catch (e) {
       if (gen === this.gen) this.err(e);
@@ -231,22 +238,63 @@ export class CartStore {
     }
   }
 
-  /** APP result.ts retry (:209-231) without Odoo's message (G4a): the failed cart's lines in a new draft; false otherwise */
-  async recreate(cartId: number): Promise<boolean> {
+  /**
+   * APP result.ts retry (:209-231) without Odoo's message (G4a): the failed cart's lines in a new draft; false on a
+   * refusal (alerted), null after a logout or on a lost session
+   */
+  async recreate(cartId: number): Promise<boolean | null> {
     this.busy.set(true);
     const gen = this.gen;
     try {
       const r = await firstValueFrom(this.http.post<{ cart: Cart }>(this.url(`/${cartId}/recreate`), {}));
-      if (gen !== this.gen) return false;
+      if (gen !== this.gen) return null;
       this.set(r.cart);
       return true;
     } catch (e) {
-      if (gen !== this.gen || this.err(e).code === 'login_required') return false;
+      if (gen !== this.gen || this.err(e).code === 'login_required') return null;
       await this.alert('cart.could_not_start_new_cart');
       return false;
     } finally {
       if (gen === this.gen) this.busy.set(false);
     }
+  }
+
+  /**
+   * R1, Start over on the refcode, mwallet and myFawry pages: cancel, then the cancelled cart's lines in a new draft
+   * (G4's guard), never reset_cart_payment (the app's, pay-refcode.ts :307-341), which hides a late payment from every
+   * cron. 'pending': the cancel failed and was alerted, the payment is live; null after a logout or on a lost session.
+   */
+  async startOver(cartId: number): Promise<'paid' | 'fresh' | 'cancelled' | 'pending' | null> {
+    const out = await this.cancel(cartId);
+    if (out === 'pending') {
+      await this.alert('cart.start_over_failed'); // APP pay-refcode.ts :331-336
+      return 'pending';
+    }
+    if (out !== 'go') return out; // 'paid', or null
+    const r = await this.recreate(cartId); // alerts could_not_start_new_cart on a refusal
+    return r === null ? null : r ? 'fresh' : 'cancelled';
+  }
+
+  /** GET /api/cart/wallet (APP pay-wallet-confirm.ts :50-73): the balance before Pay; null after a logout; throws the ApiError */
+  async wallet(): Promise<Wallet | null> {
+    const gen = this.gen;
+    try {
+      const r = await firstValueFrom(this.http.get<Wallet>(this.url('/wallet')));
+      return gen === this.gen ? r : null;
+    } catch (e) {
+      if (gen === this.gen) throw this.err(e);
+      return null;
+    }
+  }
+
+  /** APP result.ts copyReference, the result page's and the voucher's; a failed write says nothing, as nothing was copied */
+  async copy(text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      return;
+    }
+    this.toast('cart.reference_copied');
   }
 
   /** GET /api/cart/:id (APP result.ts loadCart :82-93): not set(), as it may not be the active cart; null after a logout; throws the ApiError */

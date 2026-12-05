@@ -50,7 +50,7 @@ import { CartStore } from './cart.store';
         <div class="ref">
           <span class="ref-label">{{ 'cart.fawry_reference' | transloco }}</span>
           <bdi class="ref-value" dir="ltr">{{ c.fawry_reference }}</bdi>
-          <button tuiIconButton type="button" appearance="flat" size="s" iconStart="@tui.copy" (click)="copy(c.fawry_reference)">{{ 'cart.copy_reference' | transloco }}</button>
+          <button tuiIconButton type="button" appearance="flat" size="s" iconStart="@tui.copy" (click)="store.copy(c.fawry_reference)">{{ 'cart.copy_reference' | transloco }}</button>
         </div>
       }
       <!-- result.html :126-142 -->
@@ -141,16 +141,6 @@ export class ResultPage implements OnInit {
     this.error.set(null);
     focusPageHeading();
     void this.load();
-  }
-
-  /** APP result.ts copyReference; a failed write says nothing, as nothing was copied */
-  protected async copy(ref: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(ref);
-    } catch {
-      return;
-    }
-    this.store.toast('cart.reference_copied');
   }
 
   /** APP result.ts retry (:209-231), G4a: the failed cart's lines in a new draft; the cart page focuses its own h1 */

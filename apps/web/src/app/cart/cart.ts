@@ -1,4 +1,5 @@
 import type { ApiError } from '../core/api';
+import { toLatinDigits } from '../core/digits';
 
 /** GET /api/cart (apps/api/src/cart/cart.controller.ts Cart): what the app's drawer and cart page draw */
 export interface CartLine {
@@ -30,12 +31,19 @@ export interface Cart {
   web_resumable: boolean;
 }
 
-/** POST /api/cart/:cart/pay: the BFF's Init passes only a hosted page's redirect (any other answer is a 502) */
-export interface PayStart {
-  status: 'redirect';
-  redirect_url: string;
-  cart: Cart;
-}
+/** POST /api/cart/:cart/pay: the BFF's INIT answer for the picked method's type (any other answer is a 502) */
+export type PayStart =
+  | { status: 'redirect'; redirect_url: string; cart: Cart }
+  | { status: 'awaiting_offline_payment'; reference_number: string; expiry_ms: number | null; cart: Cart }
+  | { status: 'awaiting_wallet_approval'; cart: Cart }
+  | { status: 'awaiting_wallet_scan'; wallet_qr: string; cart: Cart }
+  | { status: 'awaiting_myfawry'; deep_link: string; qr: string; cart: Cart }
+  | { status: 'paid'; cart: Cart };
+/** the Fawry wallet's fields (APP cart.ts initPayment :636-668) */
+export interface PayExtra { wallet_subtype?: 'r2p' | 'qr'; wallet_phone?: string }
+
+/** GET /api/cart/wallet: get_wallet_summary's balance (the BFF's Wallet drops the account number) */
+export interface Wallet { balance: number; currency_symbol: string }
 
 /** GET /api/cart/checkout: a method the web can pay with (the BFF's D6 filter), in Odoo's order (MOB call_process.py:47-81) */
 export interface Method {
@@ -141,9 +149,20 @@ export function resultOf(state: string, fulfilment: string): ResultHero | null {
   return null;
 }
 
-/** APP payment-source.ts payRouteForMethodType (:621-642), with the rails that have a web pay page (F5(ii)) */
-const PAY_ROUTES: Record<string, string> = { creditcard: '/cart/pay/card' };
+/** APP payment-source.ts payRouteForMethodType (:621-642), with the rails that have a web pay page (F5(ii): no tadrebwallet) */
+const PAY_ROUTES: Record<string, string> = {
+  creditcard: '/cart/pay/card',
+  refcode: '/cart/pay/refcode',
+  fawry_mwallet: '/cart/pay/mwallet',
+  fawry_myfawry: '/cart/pay/myfawry',
+  mobilewallet: '/cart/pay/wallet',
+};
 export const payRoute = (t: string): string | null => PAY_ROUTES[t] ?? null;
+
+/** the summary's states (cart handler :488): a cart in any other state is no longer the student's active one */
+export const active = (state: string): boolean => state === 'draft' || state === 'ready_for_payment' || state === 'payment_pending';
+/** the poll's end (APP payment-source.ts pollSourceOutcome :345-350); cancel_confirmed and refunded are neither this nor active */
+export const settled = (state: string): boolean => state === 'paid' || state === 'failed' || state === 'cancelled';
 
 /** the pay page's branch after a successful read (APP pay-card.ts ngOnInit :125-152): no cart or no valid methodId:
  *  none (P2 item 3); a locked cart with another method: other (gate d's web side) */
@@ -175,12 +194,42 @@ const PAY_ERRORS: Record<string, string> = {
   open_ended_subscription: 'cart.payerror_open_ended_subscription',
   price_changed: 'cart.payerror_price_changed',
   subscription_suspended: 'cart.payerror_subscription_suspended',
+  // R4: the wallet page's banner (APP pay-wallet-confirm.html :45-54); no_wallet is a zero balance
+  insufficient_balance: 'cart.insufficient_balance',
+  no_wallet: 'cart.insufficient_balance',
+  // a refcode provider in express mode answered a hosted page (APP pay-refcode.ts :154-157)
+  refcode_redirect: 'cart.refcode_not_supported_here',
 };
-/** a refused init; null: the re-read cart tells it (another payment, or this one) */
-export function payErrorKey(e: ApiError): string | null {
+/**
+ * a refused init; null: the re-read cart tells it (another payment, or this one). `unexpected`: the BFF's wrong-shape
+ * answer, the app's unknown status; `failed`: any other refusal, as the app's messageFor fallback (a reasonless 502 too)
+ */
+export function payErrorKey(e: ApiError, failed = 'cart.pay_card_failed', unexpected = failed): string | null {
   const r = String(e.details['reason'] ?? '');
-  return r === 'payment_in_progress' || r === 'cannot_resume' ? null : (PAY_ERRORS[r] ?? 'cart.pay_card_failed');
+  if (r === 'payment_in_progress' || r === 'cannot_resume') return null;
+  // R3 always sends its wait, and the page passes errorParams(e); the per-IP throttler's 429 has none: `failed`, as P3
+  if (e.code === 'too_many_attempts' && e.details['retry_after'] !== undefined) return e.key;
+  return PAY_ERRORS[r] ?? (r === 'unexpected_answer' ? unexpected : failed);
 }
+
+/** APP pay-refcode.ts groupReference (:173-191), joined: threes from the right, a 1-2 character lead folded into the next */
+export function groupReference(ref: string): string {
+  const clean = ref.replace(/[^a-zA-Z0-9]/g, '');
+  if (clean.length <= 6) return clean;
+  const groups: string[] = [];
+  for (let end = clean.length; end > 0; end -= 3) groups.unshift(clean.slice(Math.max(0, end - 3), end));
+  if (groups[0]!.length < 3) groups.splice(0, 2, groups[0]! + groups[1]!);
+  return groups.join(' ');
+}
+
+/** APP pay-mwallet.ts onPhoneInput (:169-171), with Arabic-Indic digits read as Latin; the slice is the only length cap */
+export const walletPhone = (raw: string): string => toLatinDigits(raw).replace(/\D/g, '').slice(0, 11);
+/** APP pay-mwallet.ts validPhone (:173-175) */
+export const WALLET_PHONE = /^01\d{9}$/;
+
+/** APP pay-refcode.ts updateExpiryCountdown (:240-251): the chip's tone, `soon` from 6 hours (EXPIRY_SOON_SECONDS :88) */
+export const expiryTone = (secondsLeft: number): 'expired' | 'soon' | 'ok' =>
+  secondsLeft <= 0 ? 'expired' : secondsLeft <= 6 * 3600 ? 'soon' : 'ok';
 
 /**
  * The app's 5 s and 360 polls (APP pay-card.ts :55-56, startPolling :605-622), on clock time. start() polls 5 s later,
