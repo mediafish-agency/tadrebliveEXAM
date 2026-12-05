@@ -355,7 +355,13 @@
     "enrolment_failed_title": "تم الدفع بنجاح — تأخر التسجيل",
     "enrolment_failed_message": "تمت عملية الدفع بنجاح، لكن تعذّر علينا إتمام تسجيلك في الدورة تلقائياً. تم إبلاغ فريقنا وسيتم إكماله قريباً.",
     "ok": "تم",
-    "delete": "حذف"
+    "delete": "حذف",
+    "checkout_title": "إتمام الدفع",
+    "choose_method": "اختر طريقة الدفع",
+    "no_methods": "لم يتم تهيئة أي طرق دفع لهذا التطبيق.",
+    "no_active_cart": "لا توجد سلة نشطة.",
+    "could_not_load_methods": "تعذّر تحميل طرق الدفع.",
+    "unsupported_method_device": "طريقة الدفع هذه غير متاحة على هذا الجهاز."
   },
   "errors": {
     "invalid_credentials": "بيانات الدخول غير صحيحة.",

@@ -7,7 +7,7 @@ import { type Observable, firstValueFrom } from 'rxjs';
 import { type ApiError, apiError } from '../core/api';
 import { I18nService } from '../core/i18n';
 import { Session } from '../core/session';
-import { type AddRequest, type Added, type Cart, type CartLine, addErrorKey, addedToastKey, afterAddError, focusPageHeading, paidKeys, whenGone } from './cart';
+import { type AddRequest, type Added, type Cart, type CartLine, type CheckoutView, addErrorKey, addedToastKey, afterAddError, focusPageHeading, paidKeys, whenGone } from './cart';
 
 /**
  * The student's cart, the app's MfCart and MfCartHelper (APP core/features/cart/services) over /api/cart: nothing is
@@ -68,11 +68,23 @@ export class CartStore {
     const gen = this.gen;
     try {
       const r = await firstValueFrom(this.http.get<{ cart: Cart | null }>(this.url('')));
-      if (gen !== this.gen) return;
-      this.cart.set(r.cart);
-      this.count.set(r.cart?.lines.length ?? 0);
+      if (gen === this.gen) this.set(r.cart);
     } catch (e) {
       if (gen === this.gen) throw this.err(e);
+    }
+  }
+
+  /** GET /api/cart/checkout (APP checkout.ts:69): the cart and the methods the web lists; null after a logout; throws the ApiError */
+  async checkout(): Promise<CheckoutView | null> {
+    const gen = this.gen;
+    try {
+      const r = await firstValueFrom(this.http.get<CheckoutView>(this.url('/checkout')));
+      if (gen !== this.gen) return null;
+      this.set(r.cart);
+      return r;
+    } catch (e) {
+      if (gen === this.gen) throw this.err(e);
+      return null;
     }
   }
 
@@ -166,9 +178,9 @@ export class CartStore {
   }
 
   /** the app rewrites its summary from every answer that carries the cart (APP cart.ts:799-829) */
-  private set(cart: Cart): void {
+  private set(cart: Cart | null): void {
     this.cart.set(cart);
-    this.count.set(cart.lines.length);
+    this.count.set(cart?.lines.length ?? 0);
   }
 
   private reset(): void {
@@ -197,8 +209,8 @@ export class CartStore {
     return firstValueFrom(this.dialogs.open<boolean>(TUI_CONFIRM, { label, size: 's', data }), { defaultValue: false });
   }
 
-  /** APP CoreAlerts.show: one OK button (a string dialog's button reads `data`) */
-  private async alert(message: string, title?: string): Promise<void> {
+  /** APP CoreAlerts.show: one OK button (a string dialog's button reads `data`); also the checkout page's */
+  async alert(message: string, title?: string): Promise<void> {
     await this.settled();
     const [label, text] = this.words(message, title);
     return firstValueFrom(this.dialogs.open(text, { label, size: 's', data: this.i18n.t('cart.ok') }), { defaultValue: undefined });

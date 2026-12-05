@@ -21,6 +21,23 @@ export interface Cart {
   lines: CartLine[];
 }
 
+/** GET /api/cart/checkout: a method the web can pay with (the BFF's D6 filter), in Odoo's order (MOB call_process.py:47-81) */
+export interface Method {
+  id: number;
+  name: string;
+  method_type: string;
+  /** Odoo's sanitized HTML (MOB mf_mobile_app_payment_methods.py:56) */
+  instructions: string;
+  /** a data: URI, or '' */
+  image: string;
+}
+
+/** GET /api/cart/checkout: no active cart is {cart: null, methods: []} */
+export interface CheckoutView {
+  cart: Cart | null;
+  methods: Method[];
+}
+
 /** POST /api/cart/lines: the Moodle course and the row clicked (APP course-summary.ts:295-321, purchase-options.ts:122-141) */
 export interface AddRequest {
   course: number;
@@ -82,6 +99,26 @@ const TYPES: Record<string, [string, string]> = {
 };
 /** [label key, icon] of a line's type */
 export const typeOf = (t: string): [string, string] => TYPES[t] ?? ['cart.itemtype_unknown', '@tui.book'];
+
+/** APP checkout.ts methodIconName (:136-154), in Taiga's icons; the web lists no other type (cart.controller.ts WEB_RAILS) */
+const METHOD_ICONS: Record<string, string> = {
+  creditcard: '@tui.credit-card',
+  refcode: '@tui.receipt',
+  fawry_mwallet: '@tui.smartphone',
+  fawry_myfawry: '@tui.qr-code',
+  mobilewallet: '@tui.wallet',
+};
+export const methodIcon = (t: string): string => METHOD_ICONS[t] ?? '@tui.banknote';
+
+/**
+ * What the checkout page draws for a refused GET /api/cart/checkout: an empty cart and a missing or finished one are
+ * states with a link, as nothing can be retried (course.page.ts:40-45); only the other failures get Try again.
+ */
+export function checkoutFailure(e: ApiError): 'login' | 'empty' | 'gone' | 'retry' {
+  if (e.code === 'login_required') return 'login';
+  const reason = e.details['reason'];
+  return reason === 'cart_empty' ? 'empty' : reason === 'invalid_cart' ? 'gone' : 'retry';
+}
 
 /** APP cart-helper.ts monthsLabel (:122-133): Arabic has a form for 1, 2, 3 to 10, and 11 or more */
 export const monthsKey = (n: number): string => (n === 1 ? 'cart.months_one' : n === 2 ? 'cart.months_two' : n <= 10 ? 'cart.months_few' : 'cart.months_many');

@@ -1,7 +1,7 @@
 /** OdooClient speaks the app's /api/call protocol (APP odoo-api.ts performCall) and is the callname allowlist. */
 import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { OdooClient, OdooTransportError, type OdooCallName } from '../src/odoo/odoo-client.js';
+import { isWriteCall, OdooClient, OdooTransportError, type OdooCallName } from '../src/odoo/odoo-client.js';
 
 const SECRET = 'sk-' + 'z'.repeat(30);
 
@@ -79,6 +79,11 @@ describe('OdooClient', () => {
     expect(e).toBeInstanceOf(OdooTransportError);
     expect(e).toMatchObject({ kind, inDoubt: true });
     expect(`${String(e)} ${JSON.stringify(e)}`).not.toContain(SECRET);
+  });
+
+  it('checkout_cart is a read (Odoo only reads in it); select_payment_method stays a write', () => {
+    expect(isWriteCall('checkout_cart')).toBe(false);
+    expect(isWriteCall('select_payment_method')).toBe(true);
   });
 
   it('a network failure on a read is not in doubt', async () => {

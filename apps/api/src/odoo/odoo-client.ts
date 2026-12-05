@@ -42,6 +42,8 @@ export type OdooCallName = (typeof ODOO_CALLS)[number];
 const READ_CALLS: ReadonlySet<OdooCallName> = new Set([
   'get_countries', 'get_country_states', 'get_education_options', 'get_education_children', 'get_relation_options', 'registration_resume', 'forgot_password_phones', 'account_phones', 'get_courses_subscription_info',
   'get_course_subscription_info', 'get_course_subscription_status', 'get_cart_summary', 'poll_cart_payment', 'get_web_catalog', 'get_cart',
+  // Odoo only reads in it (mf_lms_cart_call_handler.py:351-397)
+  'checkout_cart',
 ]);
 export const isWriteCall = (c: OdooCallName): boolean => !READ_CALLS.has(c);
 

@@ -11,8 +11,8 @@ import { CartStore } from './cart.store';
 /**
  * The cart, as the app's drawer (APP cart/components/cart-drawer) or, with `full`, its cart page (APP cart/pages/
  * cart-summary, route `cart`): the lines (Odoo's description, the months of a renewal, the type, the amount), the
- * totals and the actions. Every line Odoo has is shown, none links to a course (D7: the app links none). Checkout (P2),
- * Continue checkout and Start a new cart (P3) are shown but disabled until their steps.
+ * totals and the actions. Every line Odoo has is shown, none links to a course (D7: the app links none). Checkout,
+ * Continue checkout and Start a new cart are shown but disabled until their step (P3).
  */
 @Component({
   selector: 'exam-cart-panel',
@@ -102,7 +102,7 @@ import { CartStore } from './cart.store';
 
       <footer class="foot">
         @if (!c.locked) {
-          <!-- the payment methods are P2 -->
+          <!-- enabled with the first pay page (P3); the methods are at /cart/checkout -->
           <button tuiButton type="button" appearance="accent" iconStart="@tui.lock" [disabled]="true">
             {{ 'cart.checkout' | transloco }} · {{ money(c.amount_total) }} {{ c.currency.symbol }}
           </button>

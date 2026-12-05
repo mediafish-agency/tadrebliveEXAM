@@ -355,7 +355,13 @@
     "enrolment_failed_title": "Payment successful — enrolment delayed",
     "enrolment_failed_message": "Your payment went through, but we couldn't finish your course enrolment automatically. Our team has been notified and will complete it shortly.",
     "ok": "OK",
-    "delete": "Delete"
+    "delete": "Delete",
+    "checkout_title": "Checkout",
+    "choose_method": "Choose a payment method",
+    "no_methods": "No payment methods are configured for this app.",
+    "no_active_cart": "No active cart.",
+    "could_not_load_methods": "Could not load payment methods.",
+    "unsupported_method_device": "This payment method is not available on this device."
   },
   "errors": {
     "invalid_credentials": "These login details are not correct.",
