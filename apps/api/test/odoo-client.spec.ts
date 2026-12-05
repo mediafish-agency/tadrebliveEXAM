@@ -81,13 +81,15 @@ describe('OdooClient', () => {
     expect(`${String(e)} ${JSON.stringify(e)}`).not.toContain(SECRET);
   });
 
-  it('checkout_cart is a read (Odoo only reads in it); select_payment_method stays a write', () => {
+  it('checkout_cart is a read (Odoo only reads in it); select_payment_method, poll_cart_payment and recreate_cart are writes', () => {
     expect(isWriteCall('checkout_cart')).toBe(false);
     expect(isWriteCall('select_payment_method')).toBe(true);
+    expect(isWriteCall('poll_cart_payment')).toBe(true);
+    expect(isWriteCall('recreate_cart')).toBe(true);
   });
 
   it('a network failure on a read is not in doubt', async () => {
-    const e = await client(() => Promise.reject(new TypeError('fetch failed'))).call('poll_cart_payment', {}, { lang: 'ar' }).catch((x: unknown) => x);
+    const e = await client(() => Promise.reject(new TypeError('fetch failed'))).call('get_cart', {}, { lang: 'ar' }).catch((x: unknown) => x);
     expect(e).toMatchObject({ kind: 'network', inDoubt: false });
   });
 

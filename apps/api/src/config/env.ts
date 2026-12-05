@@ -52,6 +52,9 @@ const EnvSchema = z.object({
   SITE_PORT: z.coerce.number().int().min(1).max(65535).optional(),
   /** where uploaded images are stored (served by Caddy at /files/*); production: outside the release directory */
   FILES_DIR: z.string().default('./.data/files'),
+  /** comma-separated exact hosts (URL.host, port included) a hosted payment page may be on; unset = any, and the cart
+   *  route logs each host so it can be pinned. Optional in production: the live host is seen only at the first payment */
+  PAY_HOSTS: optionalText,
 }).superRefine((e, ctx) => {
   if (e.NODE_ENV !== 'production') return;
   for (const key of ['PUBLIC_ORIGIN', 'ADMIN_ORIGIN', 'ODOO_URL', 'MOODLE_URL'] as const) {

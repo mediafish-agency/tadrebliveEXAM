@@ -1,10 +1,11 @@
-/** CSRF rule, Turnstile fail-closed, proxied-file headers, env checks. */
+/** CSRF rule, Turnstile fail-closed, proxied-file headers, env checks, the payment URL check. */
 import type { Request } from 'express';
 import { describe, expect, it } from 'vitest';
 import './test-env.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { payUrlOk } from '../src/cart/cart.controller.js';
 import { parseEnv } from '../src/config/env.js';
 import { assertSameOrigin } from '../src/core/http/csrf.guard.js';
 import { verifyTurnstile } from '../src/core/turnstile.js';
@@ -65,6 +66,21 @@ describe('env', () => {
     expect(() => parseEnv(base)).not.toThrow();
     expect(() => parseEnv({ ...base, ODOO_URL: 'http://odoo.test' })).toThrow(/https/);
     expect(() => parseEnv({ ...base, EXAM_SECRET_KEY: 'short' })).toThrow(/32 bytes/);
+  });
+  it('PAY_HOSTS is optional, in production too (the live hosted-page host is seen only at the first payment)', () => {
+    expect(parseEnv({ ...base, PAY_HOSTS: undefined }).PAY_HOSTS).toBeUndefined();
+    expect(parseEnv({ ...base, PAY_HOSTS: '' }).PAY_HOSTS).toBeUndefined();
+    expect(parseEnv({ ...base, PAY_HOSTS: 'pay.test' }).PAY_HOSTS).toBe('pay.test');
+  });
+  it('the payment URL the browser opens: http(s) only, https in production, and only PAY_HOSTS once set', () => {
+    for (const prod of [true, false]) {
+      expect(payUrlOk('https://pay.test/x', prod, [])).toBe(true);
+      expect(payUrlOk('http://pay.test/x', prod, [])).toBe(!prod);
+      for (const u of ['javascript:alert(1)', 'data:text/html,x', '']) expect(payUrlOk(u, prod, []), u).toBe(false);
+    }
+    expect(payUrlOk('https://evil.test/x', true, ['pay.test'])).toBe(false);
+    expect(payUrlOk('https://pay.test/x', true, ['pay.test'])).toBe(true);
+    expect(payUrlOk('https://evil.test/x', true, [])).toBe(true);
   });
   it('has no default upstream (a dev box never reaches production by accident)', () => {
     expect(() => parseEnv({ ...base, ODOO_URL: undefined })).toThrow();

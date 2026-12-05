@@ -1,6 +1,11 @@
 {
   "app": { "name": "tadreb.live" },
-  "common": { "back": "Back" },
+  "common": {
+    "back": "Back",
+    "refresh": "Refresh",
+    "deviceerror_device_mismatch": "Your account is already in use on another device. Use that device, or contact customer service to move your account to this one.",
+    "deviceerror_device_binding_required": "This device needs to be registered again. Please sign in again on this device."
+  },
   "id": {
     "by_phone": "Mobile number",
     "by_account": "Account or email",
@@ -361,7 +366,32 @@
     "no_methods": "No payment methods are configured for this app.",
     "no_active_cart": "No active cart.",
     "could_not_load_methods": "Could not load payment methods.",
-    "unsupported_method_device": "This payment method is not available on this device."
+    "unsupported_method_device": "This payment method is not available on this device.",
+    "could_not_save_method": "Could not save your payment method.",
+    "pay_card_title": "Pay with Card",
+    "pay_now": "Pay now",
+    "opening_provider": "Opening payment provider...",
+    "pay_card_failed": "Could not start the card payment. Please try again.",
+    "pay_card_3ds_wait": "Verifying your payment with the bank...",
+    "pay_card_3ds_hint": "After you tap Pay, your bank may ask you to verify the payment (3D Secure).",
+    "cancel_payment": "Cancel payment",
+    "pay_card_poll_timeout": "Payment is taking longer than expected. You can check again later.",
+    "payerror_already_subscribed": "You already have an active subscription to a course in your cart.",
+    "payerror_invalid_quantity": "The number of months in your cart is no longer available for this course. Start a new cart and add the course again from its page.",
+    "payerror_open_ended_subscription": "You already have unlimited access to this course, so it doesn't need renewing.",
+    "payerror_price_changed": "The price of an item in your cart has changed. Start a new cart and add it again from the course page to get the current price.",
+    "payerror_subscription_suspended": "Your subscription to this course is suspended, so it can't be renewed. Please contact support.",
+    "result_title": "Payment",
+    "cancelled_title": "Payment cancelled",
+    "failed_title": "Payment failed",
+    "failed_message": "Please try again or choose a different method.",
+    "pending_title": "Payment pending",
+    "pending_message": "We are still waiting for the payment to settle.",
+    "fawry_reference": "Fawry reference",
+    "copy_reference": "Copy reference",
+    "reference_copied": "Reference copied.",
+    "go_to_courses": "Go to my courses",
+    "could_not_start_new_cart": "Could not start a new cart."
   },
   "errors": {
     "invalid_credentials": "These login details are not correct.",

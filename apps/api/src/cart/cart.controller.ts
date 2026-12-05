@@ -13,15 +13,19 @@
  * which also proves the row was offered to this student. Chosen courses only (03-architecture.md:218). Lines the app
  * added for other courses are shown and payable (D7).
  *
- * D6 is enforced here, not in the browser. Checkout lists only `onWeb` methods, and select refuses any other method and
- * any cart that is not a draft. Init (P3) must re-check the same way and always send the method. Odoo's init falls back
- * to the cart's stored method, which the app may have set, and writes the requested method before it resumes
- * (mf_lms_cart_payment_call_handler.py :174-191).
+ * D6 is enforced here, not in the browser. Checkout lists only `onWeb` methods. Select refuses any other method and
+ * any cart that is not a draft. Init re-reads `checkout_cart` the same way, always sends the method, and refuses a locked
+ * cart whose stored method differs, as read just before init: Odoo's init falls back to the cart's stored method, which
+ * the app may have set, and writes the requested method before it resumes (mf_lms_cart_payment_call_handler.py
+ * :174-191). A payment the app starts after that read is not seen (one Odoo round trip; Odoo has no conditional init).
+ * Init passes only `status: 'redirect'` with a checked URL. Start over and Cancel payment send `cancel_cart_payment` only.
  */
+import { randomUUID } from 'node:crypto';
 import { Body, Controller, Delete, Get, HttpCode, HttpException, Logger, Module, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { CatalogService } from '../catalog/catalog.service.js';
+import { env, isProd } from '../config/env.js';
 import { apiError } from '../core/http/errors.js';
 import { ZodPipe } from '../core/http/zod.pipe.js';
 import type { Lang } from '../identity/identity.service.js';
@@ -46,7 +50,9 @@ type AddBody = z.infer<typeof AddBody>;
 
 /** get_cart_summary (mf_lms_cart_call_handler.py:490-540): no cart, no `locked` */
 const Summary = z.object({ has_active_cart: z.boolean(), cart_id: z.union([z.number(), z.literal(false)]), item_count: z.number(), locked: z.boolean().optional() });
-/** _cart_serialize (mf_lms_cart_call_handler.py:786-849), what the app's drawer and cart page draw (APP cart-drawer.html, cart-summary.html) */
+/** _cart_serialize (mf_lms_cart_call_handler.py:786-849), what the app's drawer, cart page and result page draw (APP
+ *  cart-drawer.html, cart-summary.html, result.html). The payment fields default when an older Odoo lacks them: a cart
+ *  never 502s for them, and web_resumable is then false (fail closed). */
 const Cart = z.object({
   id: z.number(),
   state: z.string(),
@@ -56,8 +62,21 @@ const Cart = z.object({
   amount_total: z.number(),
   currency: z.object({ symbol: z.string() }),
   lines: z.array(z.object({ id: z.number(), item_type: z.string(), description: z.string(), quantity: z.number(), amount_total: z.number() })),
-});
+  payment_method_id: z.union([z.number(), z.literal(false)]).catch(false),
+  payment_method_type: z.string().catch(''),
+  card_entry_mode: z.string().catch(''),
+  fulfilment_state: z.string().catch(''),
+  fawry_reference: z.string().catch(''),
+}).transform((c) => ({ ...c, web_resumable: onWeb({ method_type: c.payment_method_type, card_entry_mode: c.card_entry_mode }) }));
 const CartReply = z.object({ cart: Cart });
+/** the browser opens it: http(s) only, https in production (Odoo checks only that it starts with http, mf_payment_fawry
+ *  payment_transaction.py:585-591); with PAY_HOSTS set, only those exact hosts. Exported for guards.spec.ts. */
+export const payUrlOk = (u: string, prod = isProd(), hosts = env().PAY_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean)): boolean =>
+  URL.canParse(u) && (prod ? /^https:\/\//i : /^https?:\/\//i).test(u) && (!hosts?.length || hosts.includes(new URL(u).host));
+/** init_cart_payment for a hosted card: {status:'redirect', redirect_url, transaction_id, cart} (payable_rail.py:340-345).
+ *  Any other status, such as the redirect_3ds of the app's native card resumed in a race (mf_lms_cart_payment_call_handler.py
+ *  :675-687), is a 502: no URL reaches the browser. P4 widens it rail by rail. */
+const Init = z.object({ status: z.literal('redirect'), redirect_url: z.string().refine((u) => payUrlOk(u)), cart: Cart });
 /** add_cart_line (mf_lms_cart_call_handler.py:240-250); the app reads replaced and quantity_changed as absent on older backends (APP cart.ts:185-196) */
 const Added = z.object({ cart: Cart, duplicate: z.boolean(), quantity_changed: z.boolean().catch(false), replaced: z.boolean().catch(false) });
 /** get_cart and cancel_cart_payment (mf_lms_cart_payment_call_handler.py:410-545): what decides a discard */
@@ -76,9 +95,9 @@ const Checkout = z.object({ cart: Cart, available_payment_methods: z.array(Metho
 /** strict: a browser-sent cart_id, moodle_user_id or payment_method_id key is a 422 */
 const MethodBody = z.strictObject({ method: Id });
 
-/** D6: never a card number (native = a Fawry server_side card, call_process.py:116-134); tadrebwallet and tadrebcode have
- *  no rail (payable_rail.py:160-163); a rail joins with its web pay page (F5), Apple Pay after its sandbox run (P7) */
-const WEB_RAILS = new Set(['creditcard', 'refcode', 'fawry_mwallet', 'fawry_myfawry', 'mobilewallet']);
+/** D6: never a card number (native = a Fawry server_side card, call_process.py:116-134). A rail is listed only once its web
+ *  pay page exists (F5(ii)): the card in P3; refcode, fawry_mwallet, fawry_myfawry and mobilewallet in P4; Apple Pay in P7 */
+const WEB_RAILS = new Set(['creditcard']);
 const onWeb = (m: { method_type: string; card_entry_mode: string }) =>
   WEB_RAILS.has(m.method_type) && (m.method_type !== 'creditcard' || m.card_entry_mode === 'hosted');
 
@@ -108,6 +127,13 @@ const discarded = (st: string) =>
   st === 'paid' || st === 'refunded' ? 'paid' : st === 'cancelled' || st === 'cancel_confirmed' || st === 'failed' ? 'go' : 'pending';
 
 const inProgress = (cartId: number) => apiError(409, 'conflict', { reason: 'payment_in_progress', cart_id: cartId });
+
+/** carts with an init in flight, `${moodleUserId}:${cartId}`, so another student naming this cart cannot block it. Odoo
+ *  takes no row lock at init. shortcut: in memory, one BFF process (03-architecture.md:321, D9); move it to a Postgres
+ *  advisory lock if the BFF ever runs more than one process. */
+const paying = new Set<string>();
+/** the cart of this student's init in flight, or 0 */
+const payingFor = (user: number | null) => Number([...paying].find((k) => k.startsWith(`${user}:`))?.split(':')[1] ?? 0);
 
 @Controller('api/cart')
 @UseGuards(LoggedInGuard)
@@ -195,6 +221,74 @@ export class CartController {
     if (c.cart.state !== 'draft') throw apiError(409, 'conflict', { reason: 'cart_locked', state: c.cart.state });
     if (!c.methods.some((m) => m.id === b.method)) throw apiError(409, 'conflict', { reason: 'invalid_payment_method' });
     return this.call('select_payment_method', { cart_id: cart, payment_method_id: b.method }, CartReply, s, lang);
+  }
+
+  /** APP pay-card.ts startHostedPayment (:515-550) behind the init gate (p2-plan.md, P3 item 1) */
+  @Post(':cart/pay')
+  @HttpCode(200)
+  async pay(
+    @CurrentSession() s: ExamSession, @Param('cart', new ZodPipe(CategoryId)) cart: number,
+    @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>, @Body(new ZodPipe(MethodBody)) b: z.infer<typeof MethodBody>,
+  ) {
+    const lang = q.lang ?? s.lang;
+    const key = `${s.moodleUserId}:${cart}`;
+    if (paying.has(key)) throw inProgress(cart);
+    paying.add(key);
+    try {
+      const c = await this.methods(cart, s, lang);
+      if (!c.methods.some((m) => m.id === b.method)) throw apiError(409, 'conflict', { reason: 'invalid_payment_method' });
+      const locked = c.cart.state === 'payment_pending' || c.cart.state === 'ready_for_payment';
+      // the app's payment (a native card, or another rail) stays the app's, except in a race: a payment the app starts
+      // after this read is resumed under this method, because init writes it first (handler :190-191, :664)
+      if (locked && c.cart.payment_method_id !== b.method) throw inProgress(cart);
+      // a new key per init: Odoo's fingerprint is {cart, method, device} (handler :213-235), and a key is never reused after a success
+      const r = await this.call('init_cart_payment', { cart_id: cart, payment_method_id: b.method, idempotency_key: randomUUID() }, Init, s, lang);
+      // shortcut: logs the host only (the URL is signed) while PAY_HOSTS is unset; set PAY_HOSTS from it after the first live payment
+      if (!env().PAY_HOSTS) this.log.log({ msg: 'pay: payment host', host: new URL(r.redirect_url).host });
+      return r;
+    } finally {
+      paying.delete(key);
+    }
+  }
+
+  /** APP pay-card.ts pollOnce (:625-651). A write now (odoo-client.ts): a lost answer is 503 in doubt, which the web reads as pending */
+  @Post(':cart/poll')
+  @HttpCode(200)
+  poll(@CurrentSession() s: ExamSession, @Param('cart', new ZodPipe(CategoryId)) cart: number, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>) {
+    return this.call('poll_cart_payment', { cart_id: cart }, CartReply, s, q.lang ?? s.lang);
+  }
+
+  /** Cancel payment and Start over: cancel_cart_payment only, never create_cart (p2-plan.md, P3 item 6); its state decides */
+  @Post(':cart/cancel')
+  @HttpCode(200)
+  async cancelPayment(@CurrentSession() s: ExamSession, @Param('cart', new ZodPipe(CategoryId)) cart: number, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>) {
+    return { outcome: discarded((await this.cancel(cart, s, q.lang ?? s.lang)).state) };
+  }
+
+  /** APP result.ts retry (:209-231). recreate_cart's new draft cancels every other active cart without asking the provider
+   *  (mf_mobile_app_cart cart.py:274-293), so it is refused while one is locked, and while this BFF has an init in flight:
+   *  Odoo commits an init only after Fawry's /init answers (Fawry tx :561, up to 20 s), and until then the summary reads a
+   *  draft. Checked before the summary (an init that commits during it) and after it (a Pay pressed during it). A payment
+   *  the app starts is still cancelled if its init commits between the summary and recreate_cart: recreate_cart takes no
+   *  cart id to pin. */
+  @Post(':cart/recreate')
+  @HttpCode(200)
+  async recreate(@CurrentSession() s: ExamSession, @Param('cart', new ZodPipe(CategoryId)) cart: number, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>) {
+    const lang = q.lang ?? s.lang;
+    let busy = payingFor(s.moodleUserId);
+    if (busy) throw inProgress(busy);
+    const sum = await this.call('get_cart_summary', {}, Summary, s, lang);
+    if (sum.has_active_cart && sum.cart_id && sum.locked) throw inProgress(sum.cart_id);
+    busy = payingFor(s.moodleUserId);
+    if (busy) throw inProgress(busy);
+    return this.call('recreate_cart', { failed_cart_id: cart, idempotency_key: randomUUID() }, CartReply, s, lang);
+  }
+
+  /** the result page (APP result.ts loadCart :82-93): a cart that may no longer be the active one. Declared last, so
+   *  `summary` and `checkout` keep their routes */
+  @Get(':cart')
+  byId(@CurrentSession() s: ExamSession, @Param('cart', new ZodPipe(CategoryId)) cart: number, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>) {
+    return this.call('get_cart', { cart_id: cart }, CartReply, s, q.lang ?? s.lang);
   }
 
   /** checkout_cart, D6-filtered and projected. Its cart_locked means a finished cart (handler :383-387): that cart is no

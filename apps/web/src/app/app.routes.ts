@@ -16,5 +16,9 @@ export const routes: Routes = [
   { path: 'cart', title: 'تدريب لايف', canActivate: [loggedIn], data: { full: true }, loadComponent: () => import('./cart/cart-panel').then((m) => m.CartPanel) },
   // the app's checkout page (APP cart/pages/checkout)
   { path: 'cart/checkout', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./cart/checkout.page').then((m) => m.CheckoutPage) },
+  // the app's card pay page, hosted mode only (APP cart/pages/pay-card); ?methodId= is the pick, &cart= is added once a payment is under way
+  { path: 'cart/pay/card', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./cart/pay-card.page').then((m) => m.PayCardPage) },
+  // the app's result page (APP cart/pages/result)
+  { path: 'cart/result/:id', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./cart/result.page').then((m) => m.ResultPage) },
   { path: '**', redirectTo: 'categories' },
 ];
