@@ -12,5 +12,7 @@ export const routes: Routes = [
   { path: 'courses', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./learn/my-courses.page').then((m) => m.MyCoursesPage) },
   { path: 'courses/:id', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./learn/course.page').then((m) => m.CoursePage) },
   { path: 'courses/:id/contents', title: 'تدريب لايف', canActivate: [loggedIn], loadComponent: () => import('./learn/course-index.page').then((m) => m.CourseIndexPage) },
+  // the app's cart page (APP cart/pages/cart-summary); the same panel as the header's drawer
+  { path: 'cart', title: 'تدريب لايف', canActivate: [loggedIn], data: { full: true }, loadComponent: () => import('./cart/cart-panel').then((m) => m.CartPanel) },
   { path: '**', redirectTo: 'categories' },
 ];

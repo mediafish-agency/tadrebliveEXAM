@@ -31,14 +31,17 @@ export const ODOO_CALLS = [
   'get_web_catalog',
   // commerce
   'add_cart_line', 'update_cart_line', 'remove_cart_line', 'get_cart_summary', 'checkout_cart',
-  'select_payment_method', 'init_cart_payment', 'poll_cart_payment', 'activate_coupon_code',
+  'select_payment_method', 'init_cart_payment', 'poll_cart_payment', 'activate_coupon_code', 'get_cart', 'clear_cart',
+  // up to ~60 s of Fawry requests (mf_lms_cart_payment_call_handler.py:469-516), past the write timeout: on a
+  // failure the cart route reads the cart's state (get_cart)
+  'cancel_cart_payment',
 ] as const;
 export type OdooCallName = (typeof ODOO_CALLS)[number];
 
 /** Calls that never change state. Every other call is treated as a write (in doubt on failure): the safe default. */
 const READ_CALLS: ReadonlySet<OdooCallName> = new Set([
   'get_countries', 'get_country_states', 'get_education_options', 'get_education_children', 'get_relation_options', 'registration_resume', 'forgot_password_phones', 'account_phones', 'get_courses_subscription_info',
-  'get_course_subscription_info', 'get_course_subscription_status', 'get_cart_summary', 'poll_cart_payment', 'get_web_catalog',
+  'get_course_subscription_info', 'get_course_subscription_status', 'get_cart_summary', 'poll_cart_payment', 'get_web_catalog', 'get_cart',
 ]);
 export const isWriteCall = (c: OdooCallName): boolean => !READ_CALLS.has(c);
 

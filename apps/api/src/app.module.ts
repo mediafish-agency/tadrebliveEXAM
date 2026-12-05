@@ -2,6 +2,7 @@ import { Module, type OnApplicationShutdown } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AdminModule } from './admin/admin.module.js';
+import { CartModule } from './cart/cart.controller.js';
 import { CatalogModule } from './catalog/catalog.module.js';
 import { CmsModule } from './cms/cms.module.js';
 import { CsrfGuard } from './core/http/csrf.guard.js';
@@ -22,7 +23,7 @@ import { SitePreviewModule } from './site-preview/site-preview.module.js';
 @Module({
   imports: [
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
-    UpstreamModule, SessionModule, HealthModule, FilesModule, IdentityModule, AdminModule, CatalogModule, CmsModule, SitePreviewModule, LearnModule,
+    UpstreamModule, SessionModule, HealthModule, FilesModule, IdentityModule, AdminModule, CatalogModule, CmsModule, SitePreviewModule, LearnModule, CartModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: CsrfGuard },

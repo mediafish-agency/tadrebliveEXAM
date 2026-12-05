@@ -11,7 +11,7 @@ const sources = (dir: string): string[] =>
 describe('public/i18n', () => {
   it('has every key the code names, in Arabic and in English', () => {
     const code = sources(join(web, 'src/app')).join('\n');
-    const keys = new Set([...code.matchAll(/'((?:app|common|id|login|forgot|password|account|register|learn|errors)\.[a-z_]*[a-z])'/g)].map((m) => m[1]!));
+    const keys = new Set([...code.matchAll(/'((?:app|common|id|login|forgot|password|account|register|learn|cart|errors)\.[a-z_]*[a-z])'/g)].map((m) => m[1]!));
     for (const step of ['identify', 'phone', 'code', 'password']) keys.add(`forgot.next_${step}`); // 'forgot.next_' + step()
     for (const m of code.match(/const KNOWN = new Set\(\[([^\]]+)\]/)![1]!.matchAll(/'([a-z_]+)'/g)) keys.add(`errors.${m[1]}`);
     for (const m of code.match(/const SUBSTATUS = new Set\(\[([^\]]+)\]/)![1]!.matchAll(/'([a-z_]+)'/g)) keys.add(`learn.substatus_${m[1]}`); // `learn.substatus_${key}`
