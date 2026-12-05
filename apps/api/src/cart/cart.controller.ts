@@ -1,0 +1,204 @@
+/**
+ * The cart (P1), the app's cart badge, drawer and cart page (APP core/features/cart) over Odoo's mf_lms_cart calls,
+ * for the session's student only: every call carries the session's moodle_user_id, and Odoo checks that a cart id or
+ * line id from the browser belongs to that student (mf_lms_cart_call_handler.py _cart_lookup :762-781, :336-338). Nothing
+ * is kept here: every answer is Odoo's of the moment.
+ *
+ * The add copies MfCartHelper.addToCart (APP cart-helper.ts:62-101) on the server, because the locked-cart check guards
+ * money: add_cart_line without cart_id creates a draft, and that cancels a payment_pending cart without asking the
+ * provider (mf_mobile_app_cart cart.py:274-293), so a live Fawry reference stays payable. Only the student's
+ * confirmation is in the browser: the first POST on a locked cart answers payment_in_progress with its id, the second
+ * names it in `discard`.
+ * The browser names a Moodle course and the row it clicked; the Odoo ids come from a fresh get_course_subscription_info,
+ * which also proves the row was offered to this student. Chosen courses only (03-architecture.md:218). Lines the app
+ * added for other courses are shown and payable (D7).
+ */
+import { Body, Controller, Delete, Get, HttpCode, HttpException, Logger, Module, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { z } from 'zod';
+import { CatalogModule } from '../catalog/catalog.module.js';
+import { CatalogService } from '../catalog/catalog.service.js';
+import { apiError } from '../core/http/errors.js';
+import { ZodPipe } from '../core/http/zod.pipe.js';
+import type { Lang } from '../identity/identity.service.js';
+import { CategoryId, LearnQuery, Subscription } from '../learn/learn.controller.js';
+import { type OdooCallName, OdooClient, OdooTransportError } from '../odoo/odoo-client.js';
+import { CurrentSession, LoggedInGuard } from '../session/session.guard.js';
+import type { ExamSession } from '../session/session.service.js';
+
+const Id = z.number().int().positive().max(2 ** 31 - 1);
+/** strict: a browser-sent moodle_user_id, course_id, cart_id or quantity is a 422 */
+const AddBody = z.strictObject({
+  /** the MOODLE course id */
+  course: Id,
+  item_type: z.enum(['online_subscription', 'fees_collection', 'course_bundle']),
+  /** null or absent: the row without a group */
+  group_id: Id.nullable().optional(),
+  bundle_id: Id.optional(),
+  /** the locked cart the student confirmed discarding (the cart_id of payment_in_progress) */
+  discard: Id.optional(),
+});
+type AddBody = z.infer<typeof AddBody>;
+
+/** get_cart_summary (mf_lms_cart_call_handler.py:490-540): no cart, no `locked` */
+const Summary = z.object({ has_active_cart: z.boolean(), cart_id: z.union([z.number(), z.literal(false)]), item_count: z.number(), locked: z.boolean().optional() });
+/** _cart_serialize (mf_lms_cart_call_handler.py:786-849), what the app's drawer and cart page draw (APP cart-drawer.html, cart-summary.html) */
+const Cart = z.object({
+  id: z.number(),
+  state: z.string(),
+  locked: z.boolean(),
+  amount_untaxed: z.number(),
+  amount_tax: z.number(),
+  amount_total: z.number(),
+  currency: z.object({ symbol: z.string() }),
+  lines: z.array(z.object({ id: z.number(), item_type: z.string(), description: z.string(), quantity: z.number(), amount_total: z.number() })),
+});
+const CartReply = z.object({ cart: Cart });
+/** add_cart_line (mf_lms_cart_call_handler.py:240-250); the app reads replaced and quantity_changed as absent on older backends (APP cart.ts:185-196) */
+const Added = z.object({ cart: Cart, duplicate: z.boolean(), quantity_changed: z.boolean().catch(false), replaced: z.boolean().catch(false) });
+/** get_cart and cancel_cart_payment (mf_lms_cart_payment_call_handler.py:410-545): what decides a discard */
+const Settled = z.object({ cart: z.object({ state: z.string(), fulfilment_state: z.string().catch('') }) });
+type Settled = z.infer<typeof Settled>['cart'];
+/** get_course_subscription_info with the Odoo course id (mf_course_subscription_call_handler.py:119-123, 542, 553) */
+const Info = Subscription.extend({ enable_online_subscriptions: z.boolean(), course: z.object({ id: z.number().int().positive() }) });
+
+/**
+ * The add_cart_line fields of a row get_course_subscription_info offers this student (APP course-summary.ts:295-321,
+ * purchase-options.ts:122-141), refused here when Odoo is certain to refuse it, so no payment is cancelled for it.
+ */
+function lineOf(i: z.infer<typeof Info>, b: AddBody) {
+  const g = b.group_id ?? null;
+  const has = (rows: { group_id: number | false }[]) => rows.some((r) => (r.group_id || null) === g);
+  const ok = b.item_type === 'course_bundle'
+    // a bundle without a published price is refused (mf_lms_cart cart.py:930-931); purchaseOf hides it too
+    ? i.show_course_bundles && i.course_bundles.some((x) => x.id === b.bundle_id && x.discount_amount_total > 0)
+    : b.item_type === 'fees_collection'
+      ? i.show_fees_collection && has(i.fees_collection_prices)
+      // mf_lms_cart cart.py:878-881
+      : i.enable_online_subscriptions && ((g === null && i.show_price && !!i.price) || has(i.available_prices));
+  if (!ok) throw apiError(409, 'conflict', { reason: 'invalid_item' });
+  // the app sends group_id only when truthy, and a bundle as collection_id alone (APP cart-helper.ts:78-84)
+  return b.item_type === 'course_bundle'
+    ? { item_type: b.item_type, collection_id: b.bundle_id }
+    : { item_type: b.item_type, course_id: i.course.id, ...(g ? { group_id: g } : {}) };
+}
+
+/** APP cartStateToPaymentState (payment-source.ts:409-422): the cart's state decides; an unknown one is pending */
+const discarded = (st: string) =>
+  st === 'paid' || st === 'refunded' ? 'paid' : st === 'cancelled' || st === 'cancel_confirmed' || st === 'failed' ? 'go' : 'pending';
+
+const inProgress = (cartId: number) => apiError(409, 'conflict', { reason: 'payment_in_progress', cart_id: cartId });
+
+@Controller('api/cart')
+@UseGuards(LoggedInGuard)
+export class CartController {
+  private readonly log = new Logger('cart');
+
+  constructor(
+    private readonly catalog: CatalogService,
+    private readonly odoo: OdooClient,
+  ) {}
+
+  /** the badge (APP cart-badge.html:2 shows it for item_count > 0; no cart is 0) */
+  @Get('summary')
+  async summary(@CurrentSession() s: ExamSession, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>) {
+    return { item_count: (await this.call('get_cart_summary', {}, Summary, s, q.lang ?? s.lang)).item_count };
+  }
+
+  /** the drawer and the cart page (APP cart-drawer.ts:54-70): the summary's cart, if any */
+  @Get()
+  async cart(@CurrentSession() s: ExamSession, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>) {
+    const lang = q.lang ?? s.lang;
+    const sum = await this.call('get_cart_summary', {}, Summary, s, lang);
+    return sum.has_active_cart && sum.cart_id ? this.call('get_cart', { cart_id: sum.cart_id }, CartReply, s, lang) : { cart: null };
+  }
+
+  @Post('lines')
+  @HttpCode(200)
+  async add(@CurrentSession() s: ExamSession, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>, @Body(new ZodPipe(AddBody)) b: AddBody) {
+    const lang = q.lang ?? s.lang;
+    if (!(await this.catalog.offeredIds()).includes(b.course)) throw apiError(404, 'not_found');
+    const [info, sum] = await Promise.all([
+      this.call('get_course_subscription_info', { moodle_course_id: b.course }, Info, s, lang),
+      this.call('get_cart_summary', {}, Summary, s, lang),
+    ]);
+    // before any discard: never cancel a payment for a row Odoo would refuse
+    const line = lineOf(info, b);
+    const cartId = sum.has_active_cart && sum.cart_id ? sum.cart_id : null;
+    const locked = cartId && sum.locked ? cartId : null;
+    if (b.discard === undefined) {
+      if (locked) throw inProgress(locked);
+    } else {
+      // the confirmed cart is still the locked one: cancel it; else it changed since the confirm: its state decides
+      const st = b.discard === locked ? await this.cancel(locked, s, lang) : await this.stateOf(b.discard, s, lang);
+      const d = discarded(st.state);
+      if (d === 'paid') throw apiError(409, 'conflict', { reason: 'cart_paid', state: st.state, fulfilment_state: st.fulfilment_state });
+      // a newer locked cart than the one confirmed: a new confirm
+      if (locked && b.discard !== locked) throw inProgress(locked);
+      if (d === 'pending') throw apiError(409, 'conflict', { reason: 'cancel_failed' });
+    }
+    // E2: the draft the summary just saw, so a payment started in between answers cart_locked instead of being cancelled
+    const draft = cartId && !sum.locked ? cartId : null;
+    return this.call('add_cart_line', { ...line, ...(draft ? { cart_id: draft } : {}) }, Added, s, lang);
+  }
+
+  @Delete(':cart/lines/:line')
+  remove(
+    @CurrentSession() s: ExamSession, @Param('cart', new ZodPipe(CategoryId)) cart: number, @Param('line', new ZodPipe(CategoryId)) line: number,
+    @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>,
+  ) {
+    return this.call('remove_cart_line', { cart_id: cart, line_id: line }, CartReply, s, q.lang ?? s.lang);
+  }
+
+  @Delete(':cart/lines')
+  clear(@CurrentSession() s: ExamSession, @Param('cart', new ZodPipe(CategoryId)) cart: number, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>) {
+    return this.call('clear_cart', { cart_id: cart }, CartReply, s, q.lang ?? s.lang);
+  }
+
+  /** APP cancelSourcePayment (payment-source.ts:385-396); a refused or timed-out cancel may have settled: its cart's state decides */
+  private async cancel(cartId: number, s: ExamSession, lang: Lang): Promise<Settled> {
+    try {
+      return (await this.call('cancel_cart_payment', { cart_id: cartId }, Settled, s, lang)).cart;
+    } catch (e) {
+      if (!(e instanceof HttpException)) throw e;
+      return this.stateOf(cartId, s, lang);
+    }
+  }
+
+  /** the cart's state by id; any failure is '' (pending: the old reference may still be payable) */
+  private async stateOf(cartId: number, s: ExamSession, lang: Lang): Promise<Settled> {
+    try {
+      return (await this.call('get_cart', { cart_id: cartId }, Settled, s, lang)).cart;
+    } catch (e) {
+      if (!(e instanceof HttpException)) throw e;
+      return { state: '', fulfilment_state: '' };
+    }
+  }
+
+  /**
+   * One Odoo call: an error envelope is 409 conflict (a refusal) or 502 upstream_error, with Odoo's machine key as
+   * details.reason, never its prose (errors.ts:4-5); a transport failure is 502, or 503 in doubt on a write.
+   */
+  private async call<S extends z.ZodType>(name: OdooCallName, data: Record<string, unknown>, schema: S, s: ExamSession, lang: Lang): Promise<z.infer<S>> {
+    let r;
+    try {
+      // the session's student last: nothing a route passes can stand in for it (the app spreads it first, APP cart.ts:780)
+      r = await this.odoo.call(name, { ...data, moodle_user_id: s.moodleUserId }, { lang, deviceToken: s.deviceToken() });
+    } catch (e) {
+      if (e instanceof OdooTransportError) throw apiError(e.inDoubt ? 503 : 502, e.inDoubt ? 'upstream_in_doubt' : 'upstream_unavailable');
+      throw e;
+    }
+    if (!r.ok) {
+      const reason = r.errorKey ? { reason: r.errorKey } : undefined;
+      throw r.code !== null && r.code < 500 ? apiError(409, 'conflict', reason) : apiError(502, 'upstream_error', reason);
+    }
+    const p = schema.safeParse(r.data);
+    if (!p.success) {
+      this.log.warn({ msg: `${name}: unexpected answer`, issues: p.error.issues.slice(0, 3).map((i) => i.path.join('.')) });
+      throw apiError(502, 'upstream_error');
+    }
+    return p.data;
+  }
+}
+
+@Module({ imports: [CatalogModule], controllers: [CartController] })
+export class CartModule {}

@@ -5,6 +5,7 @@ import { Router, RouterLink } from '@angular/router';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { TuiButton, TuiIcon, TuiLoader } from '@taiga-ui/core';
 import { TuiProgress } from '@taiga-ui/kit';
+import { CartStore } from '../cart/cart.store';
 import { apiError } from '../core/api';
 import { I18nService } from '../core/i18n';
 import { Session } from '../core/session';
@@ -321,6 +322,7 @@ export class CourseIndexPage {
   private readonly session = inject(Session);
   private readonly injector = inject(Injector);
   private readonly location = inject(Location);
+  private readonly store = inject(CartStore);
 
   /** route `courses/:id/contents` */
   readonly id = input.required<string>();
@@ -386,6 +388,11 @@ export class CourseIndexPage {
       untracked(() => this.i18n.force(c.lang));
     });
     inject(DestroyRef).onDestroy(() => this.i18n.force(null));
+    // a cart found paid on discard: the status and purchase cards again (APP MF_CART_PAID_EVENT, purchase-options.ts:81)
+    const paid = this.store.paid();
+    effect(() => {
+      if (this.store.paid() !== paid) untracked(() => this.page.reload());
+    });
     // a section opened, or back to them all: from the top, as the app's sectionChanged
     effect(() => {
       this.selectedNo();

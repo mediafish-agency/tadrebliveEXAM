@@ -1,10 +1,12 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { httpResource } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { TuiButton, TuiIcon, TuiLoader } from '@taiga-ui/core';
-import { TuiAvatar, TuiChip, TuiInitialsPipe, TuiProgress } from '@taiga-ui/kit';
+import { TuiAvatar, TuiButtonLoading, TuiChip, TuiInitialsPipe, TuiProgress } from '@taiga-ui/kit';
+import type { AddRequest } from '../cart/cart';
+import { CartStore } from '../cart/cart.store';
 import { apiError } from '../core/api';
 import { I18nService } from '../core/i18n';
 import { Session } from '../core/session';
@@ -20,16 +22,17 @@ const SUBSTATUS = new Set([
 /**
  * One course, the app's course summary (APP course/pages/course-summary course-summary.html): the cover, names and
  * category, progress and dates, the summary, the teachers (folded from five), the custom fields, then the tadreb pricing
- * cards (online subscription, fees collection, bundles, the status line) and the enrolment footer. "Add to cart" and
- * "Enrol me" are shown but disabled until the cart (P1).
+ * cards (online subscription, fees collection, bundles, the status line) and the enrolment footer. "Add to cart" adds
+ * the row it sits on (APP course-summary.ts:295-321); "Enrol me" is shown but disabled.
  */
 @Component({
   selector: 'exam-course',
-  imports: [Collapsible, FoldToggle, NgTemplateOutlet, RouterLink, TranslocoPipe, TuiAvatar, TuiButton, TuiChip, TuiIcon, TuiInitialsPipe, TuiLoader, TuiProgress],
+  imports: [Collapsible, FoldToggle, NgTemplateOutlet, RouterLink, TranslocoPipe, TuiAvatar, TuiButton, TuiButtonLoading, TuiChip, TuiIcon, TuiInitialsPipe, TuiLoader, TuiProgress],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <main class="learn" [class.modal]="modal()">
-      @if (page.isLoading()) {
+      <!-- isLoading() is true while reloading too (the paid reload): the course stays on screen, as in course-index.page.ts -->
+      @if (!data() && page.isLoading()) {
         <div class="state" role="status"><tui-loader size="l" /><span class="sr-only">{{ 'account.loading' | transloco }}</span></div>
       } @else if (error(); as e) {
         @if (e.code !== 'login_required') {
@@ -144,7 +147,7 @@ const SUBSTATUS = new Set([
                   <h2><tui-icon icon="@tui.graduation-cap" aria-hidden="true" />{{ 'learn.online_subscription_price' | transloco }}</h2>
                   <div class="row">
                     <span class="amount">{{ s.price.total_amount }} <span class="currency">{{ s.price.currency_symbol }}</span></span>
-                    <ng-container *ngTemplateOutlet="cart" />
+                    <ng-container *ngTemplateOutlet="cart; context: { $implicit: { item_type: 'online_subscription', group_id: null } }" />
                   </div>
                 </section>
               } @else if (s.available_prices.length) {
@@ -157,7 +160,7 @@ const SUBSTATUS = new Set([
                         <span class="label">{{ o.group_name || ('learn.course_summary' | transloco) }}</span>
                         <span class="amount">{{ o.total_amount }} <span class="currency">{{ o.currency_symbol }}</span></span>
                       </div>
-                      <ng-container *ngTemplateOutlet="cart" />
+                      <ng-container *ngTemplateOutlet="cart; context: { $implicit: { item_type: 'online_subscription', group_id: o.group_id || null } }" />
                     </div>
                   }
                 </section>
@@ -172,7 +175,7 @@ const SUBSTATUS = new Set([
                         <span class="label">{{ f.group_name || ('learn.course_summary' | transloco) }}</span>
                         <span class="amount">{{ f.total_amount }} <span class="currency">{{ f.currency_symbol }}</span></span>
                       </div>
-                      <ng-container *ngTemplateOutlet="cart" />
+                      <ng-container *ngTemplateOutlet="cart; context: { $implicit: { item_type: 'fees_collection', group_id: f.group_id || null } }" />
                     </div>
                   }
                 </section>
@@ -194,7 +197,7 @@ const SUBSTATUS = new Set([
                           <span class="savings"><tui-icon icon="@tui.tag" aria-hidden="true" />{{ 'learn.bundle_savings' | transloco }}: {{ b.discount_amount }} {{ b.currency_symbol }}</span>
                         }
                       </div>
-                      <ng-container *ngTemplateOutlet="cart" />
+                      <ng-container *ngTemplateOutlet="cart; context: { $implicit: { item_type: 'course_bundle', bundle_id: b.id } }" />
                     </div>
                   }
                 </section>
@@ -223,9 +226,9 @@ const SUBSTATUS = new Set([
       }
     </main>
 
-    <!-- shown but disabled until the cart (P1) -->
-    <ng-template #cart>
-      <button tuiButton type="button" size="s" appearance="accent" iconStart="@tui.shopping-cart" [disabled]="true">{{ 'learn.add_to_cart' | transloco }}</button>
+    <!-- one add at a time (APP purchase-options.ts:149-160); the clicked button only loads, so it keeps focus for the drawer to give back -->
+    <ng-template #cart let-req>
+      <button #b tuiButton type="button" size="s" appearance="accent" iconStart="@tui.shopping-cart" [loading]="store.busy() && clicked() === b" [disabled]="store.busy() && clicked() !== b" (click)="clicked.set(b); add(req, $event)">{{ 'learn.add_to_cart' | transloco }}</button>
     </ng-template>
   `,
   styles: `
@@ -279,6 +282,7 @@ export class CoursePage {
   protected readonly i18n = inject(I18nService);
   private readonly router = inject(Router);
   private readonly session = inject(Session);
+  protected readonly store = inject(CartStore);
 
   /** route `courses/:id`, or the course index's "i" */
   readonly id = input.required<string>();
@@ -317,6 +321,21 @@ export class CoursePage {
       this.session.user.set(null);
       void this.router.navigateByUrl('/login');
     });
+    // a cart found paid on discard: what it bought shows here (APP MF_CART_PAID_EVENT, purchase-options.ts:81)
+    const paid = this.store.paid();
+    effect(() => {
+      if (this.store.paid() !== paid) untracked(() => this.page.reload());
+    });
+  }
+
+  /** the Add button clicked last (`#b` is its TuiButtonLoading): only its identity is compared */
+  protected readonly clicked = signal<object | null>(null);
+
+  protected add(req: Omit<AddRequest, 'course'>, ev: Event): void {
+    const course = this.data()!.id;
+    // in the course index this summary is a native modal <dialog>, which makes Taiga's overlays inert: it closes first
+    (ev.target as Element).closest('dialog')?.close();
+    void this.store.add({ course, ...req });
   }
 
   protected date(seconds: number): string {

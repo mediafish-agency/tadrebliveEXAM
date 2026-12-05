@@ -46,4 +46,8 @@ body { background: var(--tui-background-base-alt); color: var(--tui-text-primary
 /* APP collapsible-item: on phones only (its media-breakpoint-down(sm)), folded at 80px (an activity's 64px) under a fade (learn/collapsible.ts) */
 @media (max-width: 575.98px) { .exam-folded { max-block-size: var(--exam-fold, 80px); overflow: hidden; cursor: pointer; mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5rem), transparent); } }
 .exam-ok { color: var(--tui-text-positive); font-size: 0.875rem; }
+/* for screen readers only, where a component's emulated styles cannot reach (a Taiga dialog's label: cart.store.ts words) */
+/* a confirm or alert whose message is its title (the cart) draws an empty content box: no extra gap above the buttons */
+tui-dialog .t-content:empty { display: none; }
+.exam-sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 [dir='ltr'].exam-ltr, .exam-ltr { direction: ltr; unicode-bidi: isolate; }

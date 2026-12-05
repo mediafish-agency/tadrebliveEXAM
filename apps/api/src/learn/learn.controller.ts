@@ -135,8 +135,8 @@ interface MoodleCourseInfo extends MoodleCourse {
 }
 
 /** not strict: any other key (moodle_user_id…) is ignored, never used */
-const LearnQuery = z.object({ lang: z.enum(['ar', 'en']).optional() });
-const CategoryId = z.coerce.number().int().positive().max(2 ** 31 - 1);
+export const LearnQuery = z.object({ lang: z.enum(['ar', 'en']).optional() });
+export const CategoryId = z.coerce.number().int().positive().max(2 ** 31 - 1);
 /** how long a page waits for an Odoo card (OdooClient's own limit is 15 s) before it shows without it */
 const ODOO_CARD_MS = 4_000;
 
@@ -163,7 +163,7 @@ type Price = z.infer<typeof CoursePrices>['available_prices'][number];
 /** get_course_subscription_info (mf_course_subscription_call_handler.py _cs_build_response), what the pricing cards show (APP course-summary.html:148-298) */
 const Amount = z.object({ total_amount: z.number(), currency_symbol: z.string() });
 const GroupAmount = Amount.extend({ group_id: z.union([z.number(), z.literal(false)]), group_name: z.string() });
-const Subscription = z.object({
+export const Subscription = z.object({
   show_price: z.boolean(),
   price: Amount.nullable().catch(null),
   available_prices: z.array(GroupAmount),

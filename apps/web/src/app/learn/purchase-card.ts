@@ -1,17 +1,20 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { TuiButton, TuiIcon } from '@taiga-ui/core';
+import { TuiButtonLoading } from '@taiga-ui/kit';
+import type { AddRequest } from '../cart/cart';
+import { CartStore } from '../cart/cart.store';
 import { type LearnContents, money } from './learn';
 
 /**
  * The app's purchase-options card (APP course/components/purchase-options): folded to "Pay course fees · From <the
  * cheapest>", it opens on the fees rows and the bundles still to buy, with the unlock note. Amounts as the app's
- * number:'1.2-2' (en-US in Arabic too). "Add to cart" is shown but disabled until the cart (P1).
+ * number:'1.2-2' (en-US in Arabic too). "Add to cart" adds the row it sits on (purchase-options.ts:122-141).
  */
 @Component({
   selector: 'exam-purchase-card',
-  imports: [NgTemplateOutlet, TranslocoPipe, TuiButton, TuiIcon],
+  imports: [NgTemplateOutlet, TranslocoPipe, TuiButton, TuiButtonLoading, TuiIcon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @let p = purchase();
@@ -24,7 +27,7 @@ import { type LearnContents, money } from './learn';
         }
         <tui-icon icon="@tui.chevron-down" class="chevron" [class.up]="open()" aria-hidden="true" />
       </button>
-      <!-- a region that takes focus: its Add buttons are disabled, so the keyboard could not scroll it otherwise -->
+      <!-- a region that takes focus: while an add runs its buttons are disabled, and the keyboard could not scroll it otherwise -->
       <div class="body" [id]="bodyId()" [hidden]="!open()" tabindex="0" role="region" [attr.aria-label]="'learn.purchase_title' | transloco">
         @if (p.message_key === 'pay_fees_to_unlock') {
           <p class="note"><tui-icon icon="@tui.info" class="accent" aria-hidden="true" />{{ 'learn.substatus_pay_fees_to_unlock' | transloco }}</p>
@@ -38,7 +41,7 @@ import { type LearnContents, money } from './learn';
                   <span class="name">{{ f.group_name || ('learn.course_summary' | transloco) }}</span>
                   <span class="price"><span class="amount">{{ money(f.total_amount) }}</span><span class="currency">{{ f.currency_symbol }}</span></span>
                 </div>
-                <ng-container *ngTemplateOutlet="cart" />
+                <ng-container *ngTemplateOutlet="cart; context: { $implicit: { item_type: 'fees_collection', group_id: f.group_id || null } }" />
               </div>
             }
           </section>
@@ -57,7 +60,7 @@ import { type LearnContents, money } from './learn';
                     <span class="savings"><tui-icon icon="@tui.tag" aria-hidden="true" />{{ 'learn.bundle_savings' | transloco }}: {{ money(b.discount_amount) }} {{ b.currency_symbol }}</span>
                   }
                 </div>
-                <ng-container *ngTemplateOutlet="cart" />
+                <ng-container *ngTemplateOutlet="cart; context: { $implicit: { item_type: 'course_bundle', bundle_id: b.id } }" />
               </div>
             }
           </section>
@@ -65,8 +68,9 @@ import { type LearnContents, money } from './learn';
       </div>
     </div>
 
-    <ng-template #cart>
-      <button tuiButton type="button" size="xs" appearance="accent" iconStart="@tui.shopping-cart" class="add" [disabled]="true">{{ 'learn.add_to_cart' | transloco }}</button>
+    <!-- one add at a time (APP purchase-options.ts:149-160); the clicked button only loads, so it keeps focus for the drawer to give back -->
+    <ng-template #cart let-req>
+      <button #b tuiButton type="button" size="xs" appearance="accent" iconStart="@tui.shopping-cart" class="add" [loading]="store.busy() && clicked() === b" [disabled]="store.busy() && clicked() !== b" (click)="clicked.set(b); add(req)">{{ 'learn.add_to_cart' | transloco }}</button>
     </ng-template>
   `,
   styles: `
@@ -103,10 +107,18 @@ import { type LearnContents, money } from './learn';
   `,
 })
 export class PurchaseCard {
+  protected readonly store = inject(CartStore);
   readonly purchase = input.required<NonNullable<LearnContents['purchase']>>();
   readonly courseId = input.required<number>();
   /** starts folded; a reload keeps it as it is (APP purchase-options.ts:60, 91-108) */
   protected readonly open = signal(false);
   protected readonly bodyId = () => `exam-purchase-body-${this.courseId()}`;
   protected readonly money = money;
+
+  /** the Add button clicked last (`#b` is its TuiButtonLoading): only its identity is compared */
+  protected readonly clicked = signal<object | null>(null);
+
+  protected add(req: Omit<AddRequest, 'course'>): void {
+    void this.store.add({ course: this.courseId(), ...req });
+  }
 }
