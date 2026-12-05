@@ -13,13 +13,14 @@ import { CartStore } from './cart.store';
 /** The store over fakes; its session effect never runs (no change detection here): reset() stands for the logout. */
 function setup() {
   const posts: Subject<unknown>[] = [];
+  const gets: Subject<unknown>[] = [];
   const user = signal<{ id: number } | null>({ id: 1 });
   const fakes = { toast: vi.fn(() => of()), dialog: vi.fn(), nav: vi.fn() };
   const store = Injector.create({
     providers: [
       { provide: INJECTOR_SCOPE, useValue: 'root' },
       { provide: ChangeDetectionScheduler, useValue: { notify: () => undefined } },
-      { provide: HttpClient, useValue: { post: () => posts[posts.push(new Subject()) - 1], get: () => new Subject() } },
+      { provide: HttpClient, useValue: { post: () => posts[posts.push(new Subject()) - 1], get: () => gets[gets.push(new Subject()) - 1] } },
       { provide: Router, useValue: { navigateByUrl: fakes.nav } },
       { provide: Session, useValue: { user } },
       { provide: I18nService, useValue: { t: (k: string) => k, lang: () => 'en' } },
@@ -28,7 +29,7 @@ function setup() {
     ],
   }).get(CartStore);
   const logout = () => (store as unknown as { reset(): void }).reset();
-  return { store, posts, user, fakes, logout };
+  return { store, posts, gets, user, fakes, logout };
 }
 
 const cart = { id: 50, state: 'draft', locked: false, amount_untaxed: 100, amount_tax: 14, amount_total: 114, currency: { symbol: 'ج.م' }, lines: [{ id: 8 }] };
@@ -60,5 +61,44 @@ describe('CartStore: an answer for the student before a logout', () => {
     expect(user()).toEqual({ id: 1 });
     expect(fakes.nav).not.toHaveBeenCalled();
     expect(fakes.dialog).not.toHaveBeenCalled();
+  });
+});
+
+describe('CartStore: checkout', () => {
+  const methods = [{ id: 1, name: 'Card', method_type: 'creditcard', instructions: '', image: '' }];
+
+  it('returns the methods and draws the cart and its count from the answer', async () => {
+    const { store, gets } = setup();
+    const v = store.checkout();
+    gets[0]!.next({ cart, methods });
+    expect(await v).toEqual({ cart, methods });
+    expect([store.cart(), store.count()]).toEqual([cart, 1]);
+  });
+
+  it('no active cart: no cart and a count of 0', async () => {
+    const { store, gets } = setup();
+    store.count.set(3);
+    store.cart.set(cart as never);
+    const v = store.checkout();
+    gets[0]!.next({ cart: null, methods: [] });
+    expect(await v).toEqual({ cart: null, methods: [] });
+    expect([store.cart(), store.count()]).toEqual([null, 0]);
+  });
+
+  it('an answer after a logout touches nothing and returns null', async () => {
+    const { store, gets, logout } = setup();
+    const v = store.checkout();
+    logout();
+    gets[0]!.next({ cart, methods });
+    expect(await v).toBeNull();
+    expect([store.cart(), store.count()]).toEqual([null, 0]);
+  });
+
+  it("throws a refusal as the ApiError, with Odoo's reason", async () => {
+    const { store, gets, fakes } = setup();
+    const v = store.checkout();
+    gets[0]!.error(new HttpErrorResponse({ status: 409, error: { code: 'conflict', details: { reason: 'cart_empty' } } }));
+    await expect(v).rejects.toEqual({ key: 'errors.conflict', code: 'conflict', details: { reason: 'cart_empty' } });
+    expect(fakes.nav).not.toHaveBeenCalled();
   });
 });

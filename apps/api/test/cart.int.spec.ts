@@ -3,8 +3,9 @@
  * session's moodle_user_id; a cart answer is the allowlisted projection; the add sends the Odoo ids of a row
  * get_course_subscription_info offers (chosen courses only), the summary's draft as cart_id, and never cancels a
  * payment without the student's confirmation of that very cart; a cancel that fails or times out is settled by the
- * cart's state. The chosen set is stubbed, as in learn.int.spec. One login for the file: the login route allows 30 per
- * IP. Skipped when the database is not running.
+ * cart's state. Checkout (P2) lists only the methods D6 allows, and the select re-reads the cart and refuses one that is
+ * not a draft, or a method the web does not offer, before Odoo sees it. The chosen set is stubbed, as in learn.int.spec.
+ * One login for the file: the login route allows 30 per IP. Skipped when the database is not running.
  */
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -35,7 +36,7 @@ const SUB = {
 /** Odoo's computed `locked` (mf_mobile_app_cart cart.py:240) and the summary's states (mf_lms_cart_call_handler.py:488) */
 const LOCKED = ['ready_for_payment', 'payment_pending', 'paid'];
 const ACTIVE = ['draft', 'ready_for_payment', 'payment_pending'];
-interface FakeCart { id: number; state: string; fulfilment_state?: string; lines: Body[] }
+interface FakeCart { id: number; state: string; fulfilment_state?: string; method?: number; lines: Body[] }
 const line = (id: number, extra: Body = {}): Body => ({
   id, item_type: 'online_subscription', course_id: 900, course_name: 'Course 102', group_id: 4, group_name: 'Sat', collection_id: false, collection_name: '',
   description: 'Online Subscription — Course 102 · Sat', quantity: 1, price_unit: 100, amount_subtotal: 100, amount_tax: 14, amount_total: 114, ...extra,
@@ -46,11 +47,24 @@ const ser = (c: FakeCart) => {
   return {
     id: c.id, name: `CART/${c.id}`, state: c.state, locked: LOCKED.includes(c.state), external_reference: 'auto-1-9-1',
     amount_untaxed: sum('amount_subtotal'), amount_tax: sum('amount_tax'), amount_total: sum('amount_total'),
-    currency: { id: 1, code: 'EGP', symbol: 'ج.م' }, lines: c.lines, payment_reference: '', payment_method_id: false, payment_method_type: '',
+    currency: { id: 1, code: 'EGP', symbol: 'ج.م' }, lines: c.lines, payment_reference: '', payment_method_id: c.method ?? false, payment_method_type: '',
     card_entry_mode: 'hosted', last_status_message: '', fulfilment_state: c.fulfilment_state ?? '', fulfilment_message: '', transaction_id: false,
     invoice_id: false, fawry_reference: 'FWR-1',
   };
 };
+/** the states checkout_cart refuses as cart_locked (mf_lms_cart_call_handler.py:383-387) */
+const FINISHED = ['paid', 'cancelled', 'cancel_confirmed', 'refunded', 'failed'];
+const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+/** _mf_serialize_payment_method (MOB call_process.py:61-81), every key */
+const payMethod = (id: number, method_type: string, sequence: number, extra: { card_entry_mode?: string; image?: string } = {}) => ({
+  id, name: `Method ${id}`, code: `M${id}`, method_type, card_entry_mode: 'hosted', instructions: `<p>Pay ${id}</p>`, image: PNG, sequence, ...extra,
+});
+/** in id order, with sequences that are not: Odoo sorts by (sequence, id) (call_process.py:47-59) */
+const METHODS = [
+  payMethod(1, 'creditcard', 3), payMethod(2, 'creditcard', 1, { card_entry_mode: 'native' }), payMethod(3, 'refcode', 5), payMethod(4, 'fawry_mwallet', 5),
+  payMethod(5, 'fawry_myfawry', 2), payMethod(6, 'paymob_applepay', 0), payMethod(7, 'mobilewallet', 4), payMethod(8, 'tadrebwallet', 6),
+  payMethod(9, 'tadrebcode', 7), payMethod(10, '', 8), payMethod(11, 'future_rail', 9), payMethod(12, 'creditcard', 1, { image: 'https://odoo.test/web/image/12' }),
+];
 const ok = (data: Body) => ({ code: 200, status: 'success', message: '', data });
 const err = (code: number, error_key: string) => ({ code, status: 'error', error_key, message: 'x' });
 
@@ -121,6 +135,24 @@ const ODOO: Record<string, (d: Body) => Body> = {
     c.lines = [];
     return ok({ cart: ser(c) });
   },
+  // mf_lms_cart_call_handler.py:351-397: read-only; a draft, ready_for_payment or payment_pending cart lists its methods
+  checkout_cart: (d) => {
+    const c = byId(d['cart_id']);
+    if (!c || d['moodle_user_id'] !== 77) return err(404, 'invalid_cart');
+    if (!c.lines.length) return err(400, 'cart_empty');
+    if (FINISHED.includes(c.state)) return err(400, 'cart_locked');
+    return ok({ cart: ser(c), available_payment_methods: [...METHODS].sort((a, b) => a.sequence - b.sequence || a.id - b.id) });
+  },
+  // l.403-447: a draft only, then any method attached to the cart's services (all of METHODS here), whatever its type
+  select_payment_method: (d) => {
+    const c = byId(d['cart_id']);
+    if (!c) return err(404, 'invalid_cart');
+    if (c.state !== 'draft') return err(400, 'cart_locked');
+    if (!d['payment_method_id']) return err(400, 'invalid_payload');
+    if (!METHODS.some((m) => m.id === d['payment_method_id'])) return err(400, 'invalid_payment_method');
+    c.method = d['payment_method_id'] as number;
+    return ok({ cart: ser(c) });
+  },
   // mf_lms_cart_payment_call_handler.py:410-545
   cancel_cart_payment: (d) => {
     const c = byId(d['cart_id']);
@@ -166,7 +198,7 @@ let me: ReturnType<typeof browser>;
 /** A browser: keeps the session cookie, sends the CSRF header on every non-GET unless told not to. */
 function browser() {
   let cookie = '';
-  const go = async (method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown, csrf = true) => {
+  const go = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, csrf = true) => {
     const r = await fetch(`${base}${path}`, {
       method,
       headers: {
@@ -184,6 +216,7 @@ function browser() {
   return {
     get: (p: string) => go('GET', p),
     post: (p: string, b: unknown, csrf?: boolean) => go('POST', p, b, csrf),
+    put: (p: string, b: unknown, csrf?: boolean) => go('PUT', p, b, csrf),
     del: (p: string, csrf?: boolean) => go('DELETE', p, undefined, csrf),
   };
 }
@@ -516,6 +549,136 @@ describe('cart: remove and clear', () => {
     expect((await me.del('/api/cart/42/lines/8')).json.details).toEqual({ reason: 'invalid_item' });
     calls.length = 0;
     for (const p of ['/api/cart/x/lines', '/api/cart/42/lines/x', '/api/cart/0/lines', '/api/cart/42/lines/1.5']) expect((await me.del(p)).status, p).toBe(422);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('cart: checkout', () => {
+  const pick = (id: unknown, cart = 42) => me.put(`/api/cart/${cart}/method`, { method: id });
+  const refusal = (r: { status: number; json: Body & { code?: string; details?: Body } }) => [r.status, r.json.code, r.json.details];
+
+  it("a draft: the web methods only, in Odoo's (sequence, id) order, projected, an image only as a data URI", async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    const r = await me.get('/api/cart/checkout?lang=en');
+    expect(r.status).toBe(200);
+    expect((r.json['cart'] as Body)['id']).toBe(42);
+    expect(r.json['methods']).toEqual([12, 5, 1, 7, 3, 4].map((id) => ({
+      id, name: `Method ${id}`, method_type: METHODS.find((m) => m.id === id)!.method_type, instructions: `<p>Pay ${id}</p>`, image: id === 12 ? '' : PNG,
+    })));
+    expect(names()).toEqual(['get_cart_summary', 'checkout_cart']);
+    expect(sent('checkout_cart')).toMatchObject({ cart_id: 42, moodle_user_id: 77, lang: 'en_US' });
+  });
+
+  it('no active cart: no cart, no methods, no checkout_cart', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    expect((await me.get('/api/cart/checkout')).json).toEqual({ cart: null, methods: [] });
+    expect(names()).toEqual(['get_cart_summary']);
+  });
+
+  it('a payment_pending cart is listed, locked', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    locked42();
+    const r = await me.get('/api/cart/checkout');
+    expect([r.status, (r.json['cart'] as Body)['locked']]).toEqual([200, true]);
+  });
+
+  it("refusals: an empty cart is cart_empty; checkout_cart's invalid_cart and cart_locked (a finished cart) are invalid_cart", async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    carts.push({ id: 42, state: 'draft', lines: [] });
+    expect(refusal(await me.get('/api/cart/checkout'))).toEqual([409, 'conflict', { reason: 'cart_empty' }]);
+    refuse = { checkout_cart: err(404, 'invalid_cart') };
+    expect(refusal(await me.get('/api/cart/checkout'))).toEqual([409, 'conflict', { reason: 'invalid_cart' }]);
+    refuse = { checkout_cart: err(400, 'cart_locked') };
+    expect(refusal(await me.get('/api/cart/checkout'))).toEqual([409, 'conflict', { reason: 'invalid_cart' }]);
+  });
+
+  it('checkout_cart down is 502 upstream_unavailable: a read, not in doubt', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    down.add('checkout_cart');
+    expect(refusal(await me.get('/api/cart/checkout'))).toEqual([502, 'upstream_unavailable', undefined]);
+  });
+
+  it("a web method on a draft: re-read, then select_payment_method with the session's student", async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    const r = await pick(3);
+    expect(r.status).toBe(200);
+    expect((r.json['cart'] as Body)['id']).toBe(42);
+    expect(names()).toEqual(['checkout_cart', 'select_payment_method']);
+    expect(sent('select_payment_method')).toMatchObject({ cart_id: 42, payment_method_id: 3, moodle_user_id: 77 });
+    expect(carts[0]!.method).toBe(3);
+  });
+
+  it('a method the web does not offer (native card, Apple Pay, wallet, code, empty, unknown, absent): 409, no select', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    for (const id of [2, 6, 8, 9, 10, 11, 99]) {
+      calls.length = 0;
+      expect(refusal(await pick(id)), String(id)).toEqual([409, 'conflict', { reason: 'invalid_payment_method' }]);
+      expect(names()).toEqual(['checkout_cart']);
+    }
+    expect(carts[0]!.method).toBeUndefined();
+  });
+
+  it('a body naming the student or the cart, a method that is not a number, no method, or a cart id that is not one: 422', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    for (const b of [{ method: 3, moodle_user_id: 1 }, { method: 3, cart_id: 42 }, { method: '3' }, {}]) {
+      expect((await me.put('/api/cart/42/method', b)).status, JSON.stringify(b)).toBe(422);
+    }
+    for (const p of ['/api/cart/x/method', '/api/cart/0/method']) expect((await me.put(p, { method: 3 })).status, p).toBe(422);
+    expect(calls).toEqual([]);
+  });
+
+  it('a cart that is not a draft, with a web method or a dropped one: 409 cart_locked with its state, no select', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    for (const state of ['payment_pending', 'ready_for_payment']) {
+      carts = [];
+      calls.length = 0;
+      locked42(state);
+      expect(refusal(await pick(3))).toEqual([409, 'conflict', { reason: 'cart_locked', state }]);
+      expect(names()).toEqual(['checkout_cart']);
+      calls.length = 0;
+      expect(refusal(await pick(2))).toEqual([409, 'conflict', { reason: 'cart_locked', state }]);
+      expect(names()).toEqual(['checkout_cart']);
+    }
+  });
+
+  it('a finished cart (superseded, or paid): 409 invalid_cart without a state, no select', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    for (const old of [[{ id: 42, state: 'cancelled', lines: [line(7)] }, { id: 50, state: 'draft', lines: [line(8)] }], [{ id: 42, state: 'paid', lines: [line(7)] }]]) {
+      carts = old;
+      calls.length = 0;
+      expect(refusal(await pick(3))).toEqual([409, 'conflict', { reason: 'invalid_cart' }]);
+      expect(names()).toEqual(['checkout_cart']);
+    }
+  });
+
+  it("Odoo's own refusal of the select (the cart left draft after the re-read): cart_locked without a state", async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    refuse = { select_payment_method: err(400, 'cart_locked') };
+    expect(refusal(await pick(3))).toEqual([409, 'conflict', { reason: 'cart_locked' }]);
+  });
+
+  it('a select lost after Odoo ran it: 503 upstream_in_doubt', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    lost.add('select_payment_method');
+    expect(refusal(await pick(3))).toEqual([503, 'upstream_in_doubt', undefined]);
+    expect(carts[0]!.method).toBe(3);
+  });
+
+  it('the PUT needs the X-Exam header; both routes need a session, with no Odoo call', async (ctx) => {
+    if (!dbUp) return ctx.skip();
+    draft42();
+    const r = await me.put('/api/cart/42/method', { method: 3 }, false);
+    expect([r.status, r.json.code]).toEqual([403, 'csrf_header_missing']);
+    for (const x of [await browser().get('/api/cart/checkout'), await browser().put('/api/cart/42/method', { method: 3 })]) {
+      expect([x.status, x.json.code]).toEqual([401, 'login_required']);
+    }
     expect(calls).toEqual([]);
   });
 });

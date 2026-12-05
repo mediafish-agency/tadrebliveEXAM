@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ApiError } from '../core/api';
-import { type Added, addErrorKey, addedToastKey, afterAddError, monthsKey, paidKeys, typeOf } from './cart';
+import { type Added, addErrorKey, addedToastKey, afterAddError, checkoutFailure, methodIcon, monthsKey, paidKeys, typeOf } from './cart';
 
 const err = (code: string, details: Record<string, unknown> = {}): ApiError => ({ key: `errors.${code}`, code, details });
 
@@ -50,5 +50,20 @@ describe('cart helpers', () => {
     expect(typeOf('course_bundle')).toEqual(['cart.itemtype_bundle', '@tui.layers']);
     expect(typeOf('fees_collection')).toEqual(['cart.itemtype_fees', '@tui.receipt']);
     expect(typeOf('activation_code')).toEqual(['cart.itemtype_unknown', '@tui.book']);
+  });
+
+  it('draws a refused checkout as a state with a link, an error with Try again, or nothing on a lost session', () => {
+    expect(checkoutFailure(err('login_required'))).toBe('login');
+    expect(checkoutFailure(err('conflict', { reason: 'cart_empty' }))).toBe('empty');
+    expect(checkoutFailure(err('conflict', { reason: 'invalid_cart' }))).toBe('gone');
+    expect(checkoutFailure(err('conflict', { reason: 'invalid_user' }))).toBe('retry');
+    expect(checkoutFailure(err('upstream_unavailable'))).toBe('retry');
+    expect(checkoutFailure(err('network'))).toBe('retry');
+  });
+
+  it("draws each web rail with the app's icon, and anything else as money", () => {
+    expect(['creditcard', 'refcode', 'fawry_mwallet', 'fawry_myfawry', 'mobilewallet', 'future_rail', ''].map(methodIcon)).toEqual([
+      '@tui.credit-card', '@tui.receipt', '@tui.smartphone', '@tui.qr-code', '@tui.wallet', '@tui.banknote', '@tui.banknote',
+    ]);
   });
 });

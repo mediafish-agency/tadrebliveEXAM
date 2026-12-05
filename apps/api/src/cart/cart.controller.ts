@@ -12,8 +12,13 @@
  * The browser names a Moodle course and the row it clicked; the Odoo ids come from a fresh get_course_subscription_info,
  * which also proves the row was offered to this student. Chosen courses only (03-architecture.md:218). Lines the app
  * added for other courses are shown and payable (D7).
+ *
+ * D6 is enforced here, not in the browser. Checkout lists only `onWeb` methods, and select refuses any other method and
+ * any cart that is not a draft. Init (P3) must re-check the same way and always send the method. Odoo's init falls back
+ * to the cart's stored method, which the app may have set, and writes the requested method before it resumes
+ * (mf_lms_cart_payment_call_handler.py :174-191).
  */
-import { Body, Controller, Delete, Get, HttpCode, HttpException, Logger, Module, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpException, Logger, Module, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { CatalogService } from '../catalog/catalog.service.js';
@@ -60,6 +65,22 @@ const Settled = z.object({ cart: z.object({ state: z.string(), fulfilment_state:
 type Settled = z.infer<typeof Settled>['cart'];
 /** get_course_subscription_info with the Odoo course id (mf_course_subscription_call_handler.py:119-123, 542, 553) */
 const Info = Subscription.extend({ enable_online_subscriptions: z.boolean(), course: z.object({ id: z.number().int().positive() }) });
+/** _mf_serialize_payment_method (MOB call_process.py:61-81); its code and sequence are not needed (Odoo already sorts, :47-59) */
+const Method = z.object({
+  id: z.number(), name: z.string(), method_type: z.string(), card_entry_mode: z.string(), instructions: z.string(),
+  // Odoo sends image_data_uri(...) or '' (:77); anything else (a URL one day) is dropped, not fetched
+  image: z.string().transform((v) => (/^data:image\/[\w+.-]+;base64,/.test(v) ? v : '')),
+});
+/** checkout_cart (mf_lms_cart_call_handler.py:351-397) */
+const Checkout = z.object({ cart: Cart, available_payment_methods: z.array(Method) });
+/** strict: a browser-sent cart_id, moodle_user_id or payment_method_id key is a 422 */
+const MethodBody = z.strictObject({ method: Id });
+
+/** D6: never a card number (native = a Fawry server_side card, call_process.py:116-134); tadrebwallet and tadrebcode have
+ *  no rail (payable_rail.py:160-163); a rail joins with its web pay page (F5), Apple Pay after its sandbox run (P7) */
+const WEB_RAILS = new Set(['creditcard', 'refcode', 'fawry_mwallet', 'fawry_myfawry', 'mobilewallet']);
+const onWeb = (m: { method_type: string; card_entry_mode: string }) =>
+  WEB_RAILS.has(m.method_type) && (m.method_type !== 'creditcard' || m.card_entry_mode === 'hosted');
 
 /**
  * The add_cart_line fields of a row get_course_subscription_info offers this student (APP course-summary.ts:295-321,
@@ -152,6 +173,43 @@ export class CartController {
   @Delete(':cart/lines')
   clear(@CurrentSession() s: ExamSession, @Param('cart', new ZodPipe(CategoryId)) cart: number, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>) {
     return this.call('clear_cart', { cart_id: cart }, CartReply, s, q.lang ?? s.lang);
+  }
+
+  /** the checkout page (APP checkout.ts:60-76), from the summary's cart rather than a snapshot; no cart, no checkout_cart */
+  @Get('checkout')
+  async checkout(@CurrentSession() s: ExamSession, @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>) {
+    const lang = q.lang ?? s.lang;
+    const sum = await this.call('get_cart_summary', {}, Summary, s, lang);
+    return sum.has_active_cart && sum.cart_id ? this.methods(sum.cart_id, s, lang) : { cart: null, methods: [] };
+  }
+
+  /** APP checkout.ts pick (:95-106): re-read first, so no select is sent for a cart that is not a draft or a method D6 drops */
+  @Put(':cart/method')
+  async method(
+    @CurrentSession() s: ExamSession, @Param('cart', new ZodPipe(CategoryId)) cart: number,
+    @Query(new ZodPipe(LearnQuery)) q: z.infer<typeof LearnQuery>, @Body(new ZodPipe(MethodBody)) b: z.infer<typeof MethodBody>,
+  ) {
+    const lang = q.lang ?? s.lang;
+    const c = await this.methods(cart, s, lang);
+    // Odoo refuses it too (mf_lms_cart_call_handler.py:424-428), but without the state the web's message needs
+    if (c.cart.state !== 'draft') throw apiError(409, 'conflict', { reason: 'cart_locked', state: c.cart.state });
+    if (!c.methods.some((m) => m.id === b.method)) throw apiError(409, 'conflict', { reason: 'invalid_payment_method' });
+    return this.call('select_payment_method', { cart_id: cart, payment_method_id: b.method }, CartReply, s, lang);
+  }
+
+  /** checkout_cart, D6-filtered and projected. Its cart_locked means a finished cart (handler :383-387): that cart is no
+   *  longer active, so the web is told invalid_cart, and a cart_locked reaching the web always means "not a draft". */
+  private async methods(cartId: number, s: ExamSession, lang: Lang) {
+    let r;
+    try {
+      r = await this.call('checkout_cart', { cart_id: cartId }, Checkout, s, lang);
+    } catch (e) {
+      if (e instanceof HttpException && (e.getResponse() as { details?: { reason?: unknown } }).details?.reason === 'cart_locked') {
+        throw apiError(409, 'conflict', { reason: 'invalid_cart' });
+      }
+      throw e;
+    }
+    return { cart: r.cart, methods: r.available_payment_methods.filter(onWeb).map(({ card_entry_mode: _, ...m }) => m) };
   }
 
   /** APP cancelSourcePayment (payment-source.ts:385-396); a refused or timed-out cancel may have settled: its cart's state decides */
