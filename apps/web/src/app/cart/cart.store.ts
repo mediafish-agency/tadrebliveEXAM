@@ -7,7 +7,7 @@ import { type Observable, firstValueFrom } from 'rxjs';
 import { type ApiError, apiError } from '../core/api';
 import { I18nService } from '../core/i18n';
 import { Session } from '../core/session';
-import { type AddRequest, type Added, type Cart, type CartLine, type CheckoutView, addErrorKey, addedToastKey, afterAddError, focusPageHeading, paidKeys, whenGone } from './cart';
+import { type AddRequest, type Added, type Cart, type CartLine, type CheckoutView, type PayStart, addErrorKey, addedToastKey, afterAddError, selectErrorKey, whenGone } from './cart';
 
 /**
  * The student's cart, the app's MfCart and MfCartHelper (APP core/features/cart/services) over /api/cart: nothing is
@@ -122,15 +122,10 @@ export class CartStore {
           // whatever failed, the count may have changed (an add in doubt, a cart paid or cancelled elsewhere)
           void this.refresh();
           if (next === 'paid') {
-            // APP: the cart's result page (P3); its hero words meanwhile
-            const k = paidKeys(String(err.details['state'] ?? ''), String(err.details['fulfilment_state'] ?? ''));
-            if (k) await this.alert(k[1], k[0]);
-            if (gen !== this.gen) return;
+            // APP cart-helper.ts discardInFlightPayment (:153-158): the paid cart's result page, which focuses its own h1;
+            // only a discard POST gets cart_paid, so discard is that cart
             this.paid.update((n) => n + 1);
-            // the app opens the cart's result page here; what was bought takes the Add buttons' place, so the student
-            // starts again from the top, as on a new page
-            await this.settled();
-            focusPageHeading();
+            void this.router.navigate(['/cart/result', discard]);
           } else {
             await this.alert(addErrorKey(err));
           }
@@ -157,6 +152,113 @@ export class CartStore {
     if (!c || !c.lines.length || c.locked || this.busy() || !(await this.confirm('cart.confirm_clear_cart'))) return false;
     await this.change(this.http.delete<{ cart: Cart }>(this.url(`/${c.id}/lines`)));
     return true;
+  }
+
+  /**
+   * APP checkout.ts pick (:95-120): select the method, then its pay page with ?methodId= (p2-plan.md, P3 item 3).
+   * false: a refusal was alerted, and the checkout page reloads its list.
+   */
+  async choose(cartId: number, methodId: number, route: string): Promise<boolean> {
+    if (this.busy()) return true;
+    this.busy.set(true);
+    const gen = this.gen;
+    try {
+      const r = await firstValueFrom(this.http.put<{ cart: Cart }>(this.url(`/${cartId}/method`), { method: methodId }));
+      if (gen !== this.gen) return true;
+      this.set(r.cart);
+      void this.router.navigate([route], { queryParams: { methodId } });
+      return true;
+    } catch (e) {
+      if (gen !== this.gen) return true;
+      const err = this.err(e);
+      if (err.code === 'login_required') return true;
+      await this.alert(selectErrorKey(err));
+      return false;
+    } finally {
+      if (gen === this.gen) this.busy.set(false);
+    }
+  }
+
+  /** APP pay-card.ts startHostedPayment (:515-550): the answer's cart is now locked; null after a logout; throws the ApiError */
+  async pay(cartId: number, method: number): Promise<PayStart | null> {
+    const gen = this.gen;
+    try {
+      const r = await firstValueFrom(this.http.post<PayStart>(this.url(`/${cartId}/pay`), { method }));
+      if (gen !== this.gen) return null;
+      this.set(r.cart);
+      return r;
+    } catch (e) {
+      if (gen === this.gen) throw this.err(e);
+      return null;
+    }
+  }
+
+  /**
+   * APP pay-card.ts pollOnce (:625-651): the cart, or null on any failure, silently. A cart that left the active states
+   * is no longer the summary's, so the badge shows 0 (APP cart.ts :808-829).
+   */
+  async poll(cartId: number): Promise<Cart | null> {
+    const gen = this.gen;
+    try {
+      const r = await firstValueFrom(this.http.post<{ cart: Cart }>(this.url(`/${cartId}/poll`), {}));
+      if (gen !== this.gen) return null;
+      // a poll answered after a cancel, a load or a new draft must not bring the old cart back
+      if (this.cart()?.id === cartId) this.set(['draft', 'ready_for_payment', 'payment_pending'].includes(r.cart.state) ? r.cart : null);
+      return r.cart;
+    } catch (e) {
+      if (gen === this.gen) this.err(e);
+      return null;
+    }
+  }
+
+  /**
+   * APP pay-card.ts cancel (:717-761): the BFF's outcome, 'pending' on any failure (APP cartStateToPaymentState,
+   * payment-source.ts:409-422), null on a lost session or after a logout. A cancelled or settled cart is no longer the
+   * active one, so the badge shows 0 (APP cart.ts :799-829); a failed cancel keeps both (payment-source.ts:385-391).
+   */
+  async cancel(cartId: number): Promise<'paid' | 'go' | 'pending' | null> {
+    this.busy.set(true);
+    const gen = this.gen;
+    try {
+      const { outcome } = await firstValueFrom(this.http.post<{ outcome: 'paid' | 'go' | 'pending' }>(this.url(`/${cartId}/cancel`), {}));
+      if (gen !== this.gen) return null;
+      if (outcome === 'go' || outcome === 'paid') this.set(null);
+      return outcome;
+    } catch (e) {
+      return gen !== this.gen || this.err(e).code === 'login_required' ? null : 'pending';
+    } finally {
+      if (gen === this.gen) this.busy.set(false);
+    }
+  }
+
+  /** APP result.ts retry (:209-231) without Odoo's message (G4a): the failed cart's lines in a new draft; false otherwise */
+  async recreate(cartId: number): Promise<boolean> {
+    this.busy.set(true);
+    const gen = this.gen;
+    try {
+      const r = await firstValueFrom(this.http.post<{ cart: Cart }>(this.url(`/${cartId}/recreate`), {}));
+      if (gen !== this.gen) return false;
+      this.set(r.cart);
+      return true;
+    } catch (e) {
+      if (gen !== this.gen || this.err(e).code === 'login_required') return false;
+      await this.alert('cart.could_not_start_new_cart');
+      return false;
+    } finally {
+      if (gen === this.gen) this.busy.set(false);
+    }
+  }
+
+  /** GET /api/cart/:id (APP result.ts loadCart :82-93): not set(), as it may not be the active cart; null after a logout; throws the ApiError */
+  async cartById(id: number): Promise<Cart | null> {
+    const gen = this.gen;
+    try {
+      const r = await firstValueFrom(this.http.get<{ cart: Cart }>(this.url(`/${id}`)));
+      return gen === this.gen ? r.cart : null;
+    } catch (e) {
+      if (gen === this.gen) throw this.err(e);
+      return null;
+    }
   }
 
   /** the app shows Odoo's prose here (cart-drawer.ts:132, 149): the web's own error words, then the cart again */
@@ -201,12 +303,15 @@ export class CartStore {
     return err;
   }
 
-  /** APP CoreAlerts.confirm: Cancel / OK (core/services/overlays/alerts.ts:71-101); Escape is Cancel */
-  private async confirm(message: string, title?: string): Promise<boolean> {
+  /** APP CoreAlerts.confirm: Cancel / OK (core/services/overlays/alerts.ts:71-101); Escape is Cancel; also the pay page's and the cart page's */
+  async confirm(message: string, title?: string): Promise<boolean> {
     await this.settled();
     const [label, content] = this.words(message, title);
     const data = { content, yes: this.i18n.t('cart.ok'), no: this.i18n.t('account.cancel') };
-    return firstValueFrom(this.dialogs.open<boolean>(TUI_CONFIRM, { label, size: 's', data }), { defaultValue: false });
+    const yes = await firstValueFrom(this.dialogs.open<boolean>(TUI_CONFIRM, { label, size: 's', data }), { defaultValue: false });
+    // its leave gives focus back to the button that opened it: a focus move or navigation after OK sticks only once it has gone
+    await this.settled();
+    return yes;
   }
 
   /** APP CoreAlerts.show: one OK button (a string dialog's button reads `data`); also the checkout page's */
@@ -241,7 +346,7 @@ export class CartStore {
    * 100 ms later as the CDK's LiveAnnouncer does (cdk _a11y-module-chunk.mjs:510-538), so the drawer that opens with it
    * has drawn the region empty and a repeat is spoken again
    */
-  private toast(key: string): void {
+  toast(key: string): void {
     const text = this.i18n.t(key);
     this.toasts.open(text, { autoClose: 1800 }).subscribe();
     this.said.set('');

@@ -19,6 +19,22 @@ export interface Cart {
   amount_total: number;
   currency: { symbol: string };
   lines: CartLine[];
+  /** the stored pick; false: none yet */
+  payment_method_id: number | false;
+  payment_method_type: string;
+  card_entry_mode: string;
+  fulfilment_state: string;
+  /** '' until Fawry gives one */
+  fawry_reference: string;
+  /** the BFF's onWeb on the stored method: Continue checkout only when true (p2-plan.md, P3 item 2) */
+  web_resumable: boolean;
+}
+
+/** POST /api/cart/:cart/pay: the BFF's Init passes only a hosted page's redirect (any other answer is a 502) */
+export interface PayStart {
+  status: 'redirect';
+  redirect_url: string;
+  cart: Cart;
 }
 
 /** GET /api/cart/checkout: a method the web can pay with (the BFF's D6 filter), in Odoo's order (MOB call_process.py:47-81) */
@@ -89,6 +105,119 @@ export function paidKeys(state: string, fulfilment: string): [string, string] | 
   if (!fulfilment || fulfilment === 'enrolled' || fulfilment === 'not_required') return ['cart.paid_title', 'cart.paid_message'];
   if (fulfilment === 'pending' || fulfilment === 'retrying' || fulfilment === 'partial') return ['cart.enrolment_pending_title', 'cart.enrolment_pending_message'];
   return fulfilment === 'failed' ? ['cart.enrolment_failed_title', 'cart.enrolment_failed_message'] : null;
+}
+
+/** the result page's hero: `paid` shows the amount and Go to my courses, `retry` shows Try again */
+export interface ResultHero {
+  title: string;
+  message: string;
+  icon: string;
+  tone: 'positive' | 'warning' | 'negative';
+  paid: boolean;
+  retry: boolean;
+}
+
+/** the medallion of each paid title (APP result.html :13-104) */
+const PAID_ICONS: Record<string, [string, ResultHero['tone']]> = {
+  'cart.paid_title': ['@tui.circle-check', 'positive'],
+  'cart.enrolment_pending_title': ['@tui.clock', 'warning'],
+  'cart.enrolment_failed_title': ['@tui.circle-x', 'warning'],
+};
+/** APP result.ts getters (:111-207) and result.html (:13-104); null where the app shows no hero. Never Odoo's
+ *  last_status_message (F2): a failure always says failed_message. */
+export function resultOf(state: string, fulfilment: string): ResultHero | null {
+  const k = paidKeys(state, fulfilment);
+  if (k) {
+    const [icon, tone] = PAID_ICONS[k[0]]!;
+    return { title: k[0], message: k[1], icon, tone, paid: true, retry: false };
+  }
+  if (state === 'cancelled' || state === 'failed') {
+    const title = state === 'cancelled' ? 'cart.cancelled_title' : 'cart.failed_title';
+    return { title, message: 'cart.failed_message', icon: '@tui.circle-x', tone: 'negative', paid: false, retry: true };
+  }
+  if (state === 'payment_pending' || state === 'ready_for_payment') {
+    return { title: 'cart.pending_title', message: 'cart.pending_message', icon: '@tui.clock', tone: 'warning', paid: false, retry: false };
+  }
+  return null;
+}
+
+/** APP payment-source.ts payRouteForMethodType (:621-642), with the rails that have a web pay page (F5(ii)) */
+const PAY_ROUTES: Record<string, string> = { creditcard: '/cart/pay/card' };
+export const payRoute = (t: string): string | null => PAY_ROUTES[t] ?? null;
+
+/** the pay page's branch after a successful read (APP pay-card.ts ngOnInit :125-152): no cart or no valid methodId:
+ *  none (P2 item 3); a locked cart with another method: other (gate d's web side) */
+export function payView(c: Cart | null, methodId: string | undefined): 'none' | 'other' | 'wait' | 'ready' {
+  const id = Number(methodId ?? 0);
+  if (!c || !Number.isInteger(id) || id <= 0) return 'none';
+  const locked = c.state === 'payment_pending' || c.state === 'ready_for_payment';
+  if (locked && c.payment_method_id !== id) return 'other';
+  return c.state === 'payment_pending' ? 'wait' : 'ready';
+}
+
+/** a refused PUT /api/cart/:cart/method (p2-plan.md, P3 item 4): a cart_locked without a state is Odoo's own refusal
+ *  when the cart left draft after the re-read; the list's reload then shows the banner */
+export function selectErrorKey(e: ApiError): string {
+  const reason = e.details['reason'];
+  const state = e.details['state'];
+  if (reason === 'cart_locked' && state === 'payment_pending') return 'cart.locked_pending_message';
+  if (reason === 'cart_locked' && state === 'ready_for_payment') return 'cart.locked_ready_message';
+  return reason === 'invalid_cart' ? 'cart.no_active_cart' : 'cart.could_not_save_method';
+}
+
+/** APP payment-source.ts messageFor (:580-605) without Odoo's text: the app's device words, then its payerror_* words.
+ *  device_emulator_blocked is left out: Odoo never flags a browser. */
+const PAY_ERRORS: Record<string, string> = {
+  device_mismatch: 'common.deviceerror_device_mismatch',
+  device_binding_required: 'common.deviceerror_device_binding_required',
+  already_subscribed: 'cart.payerror_already_subscribed',
+  invalid_quantity: 'cart.payerror_invalid_quantity',
+  open_ended_subscription: 'cart.payerror_open_ended_subscription',
+  price_changed: 'cart.payerror_price_changed',
+  subscription_suspended: 'cart.payerror_subscription_suspended',
+};
+/** a refused init; null: the re-read cart tells it (another payment, or this one) */
+export function payErrorKey(e: ApiError): string | null {
+  const r = String(e.details['reason'] ?? '');
+  return r === 'payment_in_progress' || r === 'cannot_resume' ? null : (PAY_ERRORS[r] ?? 'cart.pay_card_failed');
+}
+
+/**
+ * The app's 5 s and 360 polls (APP pay-card.ts :55-56, startPolling :605-622), on clock time. start() polls 5 s later,
+ * as the app's first setInterval tick, then 5 s after each answer, never two at once, until poll() says done. The
+ * 30 minutes are clock time: hidden tabs slow timers to once a minute or less. The deadline is checked before each new
+ * timer, so a wait has at most 360 timed polls, from 5 s to 1800 s (`>`: with `>=` it would be 359). now() polls at once
+ * (focus, visibility, Refresh); those are extra, as the app's IAB_LOAD_STOP and IAB_EXIT polls (:579, :586). After
+ * late(), now() still polls once without rescheduling. stop() is final: no start() after a page has gone polls again.
+ */
+export function poller(poll: () => Promise<boolean>, late: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let until = 0;
+  let busy = false;
+  let gone = false;
+  let state: 'off' | 'on' | 'late' = 'off';
+  const run = async (): Promise<void> => {
+    if (busy || state === 'off') return;
+    clearTimeout(timer);
+    busy = true;
+    const done = await poll().catch(() => false);
+    busy = false;
+    if (done) state = 'off';
+    else if (state !== 'on') return;
+    else if (Date.now() + 5000 > until) { state = 'late'; late(); }
+    else timer = setTimeout(() => void run(), 5000);
+  };
+  return {
+    start: (): void => {
+      if (gone) return;
+      state = 'on';
+      until = Date.now() + 30 * 60_000;
+      clearTimeout(timer);
+      timer = setTimeout(() => void run(), 5000);
+    },
+    now: (): void => void run(),
+    stop: (): void => { gone = true; state = 'off'; clearTimeout(timer); },
+  };
 }
 
 /** APP cart-drawer.ts typeLabelKey and lineIcon (:84-119), with the Taiga icons the course page uses for these cards */

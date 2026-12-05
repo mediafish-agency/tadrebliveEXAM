@@ -1,22 +1,23 @@
-import { ChangeDetectionStrategy, Component, type ElementRef, inject, input, signal, viewChild } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, DestroyRef, type ElementRef, afterNextRender, inject, input, signal, viewChild } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { TuiButton, TuiIcon, TuiLoader } from '@taiga-ui/core';
-import { TuiChip } from '@taiga-ui/kit';
+import { TuiButtonLoading, TuiChip } from '@taiga-ui/kit';
 import type { ApiError } from '../core/api';
 import { money } from '../learn/learn';
-import { type CartLine, monthsKey, typeOf, whenGone } from './cart';
+import { type Cart, type CartLine, focusPageHeading, monthsKey, payRoute, typeOf, whenGone } from './cart';
 import { CartStore } from './cart.store';
 
 /**
  * The cart, as the app's drawer (APP cart/components/cart-drawer) or, with `full`, its cart page (APP cart/pages/
  * cart-summary, route `cart`): the lines (Odoo's description, the months of a renewal, the type, the amount), the
- * totals and the actions. Every line Odoo has is shown, none links to a course (D7: the app links none). Checkout,
- * Continue checkout and Start a new cart are shown but disabled until their step (P3).
+ * totals and the actions. Every line Odoo has is shown, none links to a course (D7: the app links none). Checkout
+ * opens the methods page. On the cart page a locked cart offers Continue checkout (only when the web can resume its
+ * payment) and Start a new cart (cancel only).
  */
 @Component({
   selector: 'exam-cart-panel',
-  imports: [RouterLink, TranslocoPipe, TuiButton, TuiChip, TuiIcon, TuiLoader],
+  imports: [RouterLink, TranslocoPipe, TuiButton, TuiButtonLoading, TuiChip, TuiIcon, TuiLoader],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[attr.role]': "full() ? 'main' : null", '[class.page]': 'full()' },
   template: `
@@ -61,6 +62,10 @@ import { CartStore } from './cart.store';
         } @else if (c.state === 'payment_pending') {
           <p class="banner">{{ 'cart.locked_pending_message' | transloco }}</p>
         }
+        <!-- p3-plan.md departure 8: the banner keeps the app's words, so it never points at a missing button -->
+        @if (c.locked && !c.web_resumable) {
+          <p class="banner">{{ 'cart.unsupported_method_device' | transloco }}</p>
+        }
       }
 
       <ul class="lines">
@@ -102,14 +107,16 @@ import { CartStore } from './cart.store';
 
       <footer class="foot">
         @if (!c.locked) {
-          <!-- enabled with the first pay page (P3); the methods are at /cart/checkout -->
-          <button tuiButton type="button" appearance="accent" iconStart="@tui.lock" [disabled]="true">
+          <a tuiButton appearance="accent" iconStart="@tui.lock" routerLink="/cart/checkout" (click)="store.open.set(false)">
             {{ 'cart.checkout' | transloco }} · {{ money(c.amount_total) }} {{ c.currency.symbol }}
-          </button>
+          </a>
         } @else if (full()) {
-          <!-- paying and starting over are P3 -->
-          <button tuiButton type="button" appearance="accent" [disabled]="true">{{ 'cart.continue_checkout' | transloco }}</button>
-          <button tuiButton type="button" appearance="outline" [disabled]="true">{{ 'cart.start_over' | transloco }}</button>
+          <!-- APP cart-summary.html :129-136; hidden while a cancel runs, so the pay page cannot open under it -->
+          @if (!store.busy() && (c.state === 'ready_for_payment' || c.state === 'payment_pending') && c.web_resumable && payRoute(c.payment_method_type); as route) {
+            <a tuiButton appearance="accent" [routerLink]="route" [queryParams]="{ methodId: c.payment_method_id }">{{ 'cart.continue_checkout' | transloco }}</a>
+          }
+          <!-- the loader stands for the app's loading modal (cart-summary.ts startOver :239) -->
+          <button tuiButton type="button" appearance="outline" [loading]="store.busy()" (click)="startOver(c)">{{ 'cart.start_over' | transloco }}</button>
         }
         @if (!full()) {
           <a tuiButton appearance="outline" routerLink="/cart" (click)="store.open.set(false)">{{ 'cart.view_full_cart' | transloco }}</a>
@@ -158,6 +165,8 @@ import { CartStore } from './cart.store';
 })
 export class CartPanel {
   protected readonly store = inject(CartStore);
+  private readonly router = inject(Router);
+  private readonly ref = inject(DestroyRef);
 
   /** the cart page (route data), else the drawer */
   readonly full = input(false);
@@ -168,10 +177,15 @@ export class CartPanel {
   protected readonly money = money;
   protected readonly typeOf = typeOf;
   protected readonly monthsKey = monthsKey;
+  protected readonly payRoute = payRoute;
 
   constructor() {
     // APP: the drawer and the page read the cart each time they open (cart-drawer.ts:54-70, cart-summary.ts:50-63)
     void this.load();
+    // the page: where a new page starts (cart.ts); Try again and View full cart remove the control that had focus
+    afterNextRender(() => {
+      if (this.full()) focusPageHeading();
+    });
   }
 
   protected async load(): Promise<void> {
@@ -198,6 +212,17 @@ export class CartPanel {
 
   protected async clear(): Promise<void> {
     if (await this.store.clear()) this.focusHeading();
+  }
+
+  /** APP cart-summary.ts startOver (:221-273) without create_cart (P2 item 6): the next add makes the draft (cart.controller.ts :7-9) */
+  protected async startOver(c: Cart): Promise<void> {
+    if (c.state === 'payment_pending' && !(await this.store.confirm('cart.discard_in_progress_message', 'cart.discard_in_progress_title'))) return;
+    const out = await this.store.cancel(c.id);
+    if (out === null || this.ref.destroyed) return; // the student left: the cancel ran, no navigation or alert (as pay-card.page.ts cancel)
+    if (out === 'paid') return void this.router.navigate(['/cart/result', c.id]); // cart-summary.ts :250-255; cancel() already cleared the badge
+    if (out === 'pending') await this.store.alert('cart.could_not_start_new_cart');
+    await this.load();
+    this.focusHeading();
   }
 
   /** after the confirm has left: until then it holds focus, and on the page the heading is inert */

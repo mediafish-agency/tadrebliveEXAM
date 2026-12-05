@@ -3,6 +3,7 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { TuiButton, TuiRoot } from '@taiga-ui/core';
 import { CartBadge } from './cart/cart-badge';
+import { CartStore } from './cart/cart.store';
 import { I18nService } from './core/i18n';
 import { Session } from './core/session';
 
@@ -27,6 +28,11 @@ import { Session } from './core/session';
           {{ i18n.lang() === 'ar' ? 'English' : 'العربية' }}
         </button>
       </header>
+      <!-- the cart's toasts while the drawer is closed (it has its own region): Taiga's toast arrives with its text already
+           in it, which some screen readers skip. Before the outlet, so focusPageHeading's router-outlet + * h1 holds -->
+      @if (!cart.open()) {
+        <p class="exam-sr-only" role="status">{{ cart.said() }}</p>
+      }
       <router-outlet />
     </tui-root>
   `,
@@ -48,4 +54,5 @@ import { Session } from './core/session';
 export class App {
   protected readonly i18n = inject(I18nService);
   protected readonly session = inject(Session);
+  protected readonly cart = inject(CartStore);
 }

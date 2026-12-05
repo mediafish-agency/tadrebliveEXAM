@@ -5,12 +5,12 @@ import { TuiButton, TuiIcon, TuiLoader } from '@taiga-ui/core';
 import type { ApiError } from '../core/api';
 import { I18nService } from '../core/i18n';
 import { money } from '../learn/learn';
-import { type CheckoutView, checkoutFailure, focusPageHeading, methodIcon } from './cart';
+import { type CheckoutView, type Method, checkoutFailure, focusPageHeading, methodIcon, payRoute, whenGone } from './cart';
 import { CartStore } from './cart.store';
 
 /**
  * The app's checkout page (APP cart/pages/checkout, route `cart/checkout`): the total, then one row per payment method
- * the web lists (image or icon, name, instructions) and the secure note. A pick sends nothing before the pay pages (P3).
+ * the web lists (image or icon, name, instructions) and the secure note.
  */
 @Component({
   selector: 'exam-checkout-page',
@@ -54,6 +54,10 @@ import { CartStore } from './cart.store';
       } @else if (c.state === 'payment_pending') {
         <p class="banner">{{ 'cart.locked_pending_message' | transloco }}</p>
       }
+      <!-- p3-plan.md departure 8: no Continue checkout for this payment on the cart page either -->
+      @if (!c.web_resumable) {
+        <p class="banner">{{ 'cart.unsupported_method_device' | transloco }}</p>
+      }
       <a tuiButton appearance="outline" routerLink="/cart">{{ 'cart.view_full_cart' | transloco }}</a>
     } @else if (view(); as v) {
       <!-- APP .cart-total-hero (theme.custom.scss:767-797) -->
@@ -69,7 +73,7 @@ import { CartStore } from './cart.store';
           @for (m of v.methods; track m.id) {
             <li>
               <!-- alt="": the name is text in the same button -->
-              <button type="button" class="row" [attr.aria-describedby]="m.instructions ? 'exam-m-' + m.id : null" (click)="pick()">
+              <button type="button" class="row" [attr.aria-describedby]="m.instructions ? 'exam-m-' + m.id : null" [disabled]="store.busy()" (click)="pick(m)">
                 <span class="tile" [class.image]="m.image">
                   @if (m.image) { <img [src]="m.image" alt="" /> } @else { <tui-icon [icon]="methodIcon(m.method_type)" aria-hidden="true" /> }
                 </span>
@@ -109,7 +113,8 @@ import { CartStore } from './cart.store';
     .methods { margin: 0; padding: 0; list-style: none; border: 1px solid var(--tui-border-normal); border-radius: var(--tui-radius-m); overflow: hidden; }
     .methods li + li { border-block-start: 1px solid var(--tui-border-normal); }
     .row { display: flex; gap: .75rem; align-items: center; inline-size: 100%; padding: .75rem; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
-    .row:hover { background: var(--tui-background-neutral-1); }
+    .row:hover:enabled { background: var(--tui-background-neutral-1); }
+    .row:disabled { cursor: progress; }
     .row:focus-visible { outline: 2px solid var(--tui-border-focus); outline-offset: -2px; }
     /* APP .cart-icon-tile, white behind a provider's logo */
     .tile { flex: none; display: grid; place-items: center; inline-size: 2.5rem; block-size: 2.5rem; border-radius: 10px; background: color-mix(in srgb, var(--exam-red) 10%, transparent); color: var(--exam-red); }
@@ -168,8 +173,16 @@ export class CheckoutPage {
     void this.load();
   }
 
-  /** APP checkout.ts pick (:86-93), its branch for a method with no pay page here: none has one before P3; nothing is sent */
-  protected pick(): void {
-    void this.store.alert('cart.unsupported_method_device');
+  /** APP checkout.ts pick (:83-121): a type with no pay page here gets the app's own words; otherwise select, then its page */
+  protected async pick(m: Method): Promise<void> {
+    const route = payRoute(m.method_type);
+    const c = this.store.cart();
+    if (!route) return void this.store.alert('cart.unsupported_method_device');
+    if (c && !(await this.store.choose(c.id, m.id, route))) {
+      // a refusal was alerted: the list is read again, and shows the banner when the cart was locked meanwhile. The alert
+      // gives focus back to the row, which the reload may remove: the h1 takes it once the alert has left (cart-panel.ts focusHeading)
+      whenGone(document.querySelector('tui-modal'), () => this.heading()?.nativeElement.focus());
+      void this.load();
+    }
   }
 }

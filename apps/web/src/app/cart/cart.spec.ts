@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiError } from '../core/api';
-import { type Added, addErrorKey, addedToastKey, afterAddError, checkoutFailure, methodIcon, monthsKey, paidKeys, typeOf } from './cart';
+import {
+  type Added, type Cart, addErrorKey, addedToastKey, afterAddError, checkoutFailure, methodIcon, monthsKey, paidKeys, payErrorKey, payRoute, payView,
+  poller, resultOf, selectErrorKey, typeOf,
+} from './cart';
 
 const err = (code: string, details: Record<string, unknown> = {}): ApiError => ({ key: `errors.${code}`, code, details });
 
@@ -65,5 +68,200 @@ describe('cart helpers', () => {
     expect(['creditcard', 'refcode', 'fawry_mwallet', 'fawry_myfawry', 'mobilewallet', 'future_rail', ''].map(methodIcon)).toEqual([
       '@tui.credit-card', '@tui.receipt', '@tui.smartphone', '@tui.qr-code', '@tui.wallet', '@tui.banknote', '@tui.banknote',
     ]);
+  });
+});
+
+describe('pay helpers', () => {
+  it("says a refused select in the app's words", () => {
+    expect(selectErrorKey(err('conflict', { reason: 'cart_locked', state: 'payment_pending' }))).toBe('cart.locked_pending_message');
+    expect(selectErrorKey(err('conflict', { reason: 'cart_locked', state: 'ready_for_payment' }))).toBe('cart.locked_ready_message');
+    expect(selectErrorKey(err('conflict', { reason: 'invalid_cart' }))).toBe('cart.no_active_cart');
+    // Odoo's own cart_locked, after the BFF's re-read: the list's reload shows the banner
+    expect(selectErrorKey(err('conflict', { reason: 'cart_locked' }))).toBe('cart.could_not_save_method');
+    expect(selectErrorKey(err('conflict', { reason: 'invalid_payment_method' }))).toBe('cart.could_not_save_method');
+    expect(selectErrorKey(err('network'))).toBe('cart.could_not_save_method');
+  });
+
+  it("says a refused init in the app's words, never Odoo's, or leaves it to the re-read cart", () => {
+    for (const k of ['already_subscribed', 'invalid_quantity', 'open_ended_subscription', 'price_changed', 'subscription_suspended']) {
+      expect(payErrorKey(err('conflict', { reason: k }))).toBe(`cart.payerror_${k}`);
+    }
+    expect(payErrorKey(err('conflict', { reason: 'device_mismatch' }))).toBe('common.deviceerror_device_mismatch');
+    expect(payErrorKey(err('conflict', { reason: 'device_binding_required' }))).toBe('common.deviceerror_device_binding_required');
+    expect(payErrorKey(err('conflict', { reason: 'payment_in_progress', cart_id: 42 }))).toBeNull();
+    expect(payErrorKey(err('conflict', { reason: 'cannot_resume' }))).toBeNull();
+    for (const e of [
+      err('upstream_error', { reason: 'provider_error' }), err('conflict', { reason: 'provider_error' }), err('conflict', { reason: 'invalid_payment_method' }),
+      err('conflict', { reason: 'device_emulator_blocked' }), err('upstream_in_doubt'), err('network'),
+    ]) expect(payErrorKey(e)).toBe('cart.pay_card_failed');
+  });
+
+  it("draws each cart state as the app's result page", () => {
+    const hero = (title: string, message: string, icon: string, tone: string, paid: boolean, retry: boolean) => ({ title, message, icon, tone, paid, retry });
+    for (const f of ['', 'enrolled', 'not_required']) {
+      expect(resultOf('paid', f)).toEqual(hero('cart.paid_title', 'cart.paid_message', '@tui.circle-check', 'positive', true, false));
+    }
+    for (const f of ['pending', 'retrying', 'partial']) {
+      expect(resultOf('paid', f)).toEqual(hero('cart.enrolment_pending_title', 'cart.enrolment_pending_message', '@tui.clock', 'warning', true, false));
+    }
+    expect(resultOf('paid', 'failed')).toEqual(hero('cart.enrolment_failed_title', 'cart.enrolment_failed_message', '@tui.circle-x', 'warning', true, false));
+    // an unpaid cart's fulfilment is never read: Odoo sends 'pending' (MOB cart.py:153-166), an older Odoo '' (the BFF's catch)
+    for (const f of ['', 'pending']) {
+      expect(resultOf('cancelled', f)).toEqual(hero('cart.cancelled_title', 'cart.failed_message', '@tui.circle-x', 'negative', false, true));
+      expect(resultOf('failed', f)).toEqual(hero('cart.failed_title', 'cart.failed_message', '@tui.circle-x', 'negative', false, true));
+      for (const s of ['payment_pending', 'ready_for_payment']) {
+        expect(resultOf(s, f)).toEqual(hero('cart.pending_title', 'cart.pending_message', '@tui.clock', 'warning', false, false));
+      }
+      for (const s of ['draft', 'refunded', 'cancel_confirmed']) expect(resultOf(s, f)).toBeNull();
+    }
+    expect(resultOf('paid', 'something_new')).toBeNull();
+  });
+
+  it('routes only the rails that have a web pay page', () => {
+    expect(payRoute('creditcard')).toBe('/cart/pay/card');
+    expect(payRoute('refcode')).toBeNull();
+  });
+
+  it("picks the pay page's view from the cart and the ?methodId=", () => {
+    const c = (state: string, payment_method_id: number | false) => ({ state, payment_method_id }) as Cart;
+    expect(payView(null, '1')).toBe('none');
+    for (const m of [undefined, '', 'abc', '0', '-1', '1.5']) expect(payView(c('draft', 1), m), String(m)).toBe('none');
+    expect(payView(c('draft', 2), '1')).toBe('ready');
+    expect(payView(c('payment_pending', 1), '1')).toBe('wait');
+    expect(payView(c('payment_pending', 2), '1')).toBe('other');
+    expect(payView(c('payment_pending', false), '1')).toBe('other');
+    expect(payView(c('ready_for_payment', 1), '1')).toBe('ready');
+    expect(payView(c('ready_for_payment', 2), '1')).toBe('other');
+  });
+});
+
+describe('poller', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  it('polls 5 s after start(), then 5 s after each answer', async () => {
+    const poll = vi.fn(async () => false);
+    const p = poller(poll, vi.fn());
+    p.start();
+    expect(poll).not.toHaveBeenCalled();
+    await wait(4999);
+    expect(poll).not.toHaveBeenCalled();
+    await wait(1);
+    expect(poll).toHaveBeenCalledTimes(1);
+    await wait(5000);
+    expect(poll).toHaveBeenCalledTimes(2);
+    p.stop();
+  });
+
+  it('polls exactly 360 times in 30 minutes, the last at 1800 s, then says late once and stops', async () => {
+    const t0 = Date.now();
+    const at: number[] = [];
+    const poll = vi.fn(async () => (at.push(Date.now() - t0), false));
+    const late = vi.fn();
+    poller(poll, late).start();
+    await wait(30 * 60_000);
+    expect(poll).toHaveBeenCalledTimes(360);
+    expect([at[0], at.at(-1)]).toEqual([5000, 1_800_000]);
+    expect(late).toHaveBeenCalledTimes(1);
+    await wait(60 * 60_000);
+    expect([poll.mock.calls.length, late.mock.calls.length, vi.getTimerCount()]).toEqual([360, 1, 0]);
+  });
+
+  it('the 30 minutes are clock time, not 360 polls: a tab whose timers lagged says late after its next answer', async () => {
+    const poll = vi.fn(async () => false);
+    const late = vi.fn();
+    poller(poll, late).start();
+    vi.setSystemTime(Date.now() + 31 * 60_000); // the clock ran on while a hidden tab's timers waited (departure 4)
+    await wait(5000);
+    expect([poll.mock.calls.length, late.mock.calls.length, vi.getTimerCount()]).toEqual([1, 1, 0]);
+  });
+
+  it('now() after start() polls at once, and the next comes 5 s after its answer', async () => {
+    const poll = vi.fn(async () => false);
+    const p = poller(poll, vi.fn());
+    p.start();
+    p.now();
+    expect(poll).toHaveBeenCalledTimes(1);
+    await wait(5000);
+    expect(poll).toHaveBeenCalledTimes(2);
+    p.stop();
+  });
+
+  it('never sends two at once: a slow answer delays the next, and now() meanwhile sends nothing', async () => {
+    let open = 0;
+    let most = 0;
+    const poll = vi.fn(() => {
+      most = Math.max(most, ++open);
+      return new Promise<boolean>((done) => setTimeout(() => (open--, done(false)), 8000));
+    });
+    const p = poller(poll, vi.fn());
+    p.start();
+    await wait(5000);
+    expect(poll).toHaveBeenCalledTimes(1);
+    p.now();
+    expect(poll).toHaveBeenCalledTimes(1);
+    await wait(8000 + 4999); // the answer at 13 s, the next poll at 18 s
+    expect(poll).toHaveBeenCalledTimes(1);
+    await wait(1);
+    expect(poll).toHaveBeenCalledTimes(2);
+    expect(most).toBe(1);
+    p.stop();
+  });
+
+  it('after late(), now() polls once and schedules nothing; start() begins a new wait', async () => {
+    const poll = vi.fn(async () => false);
+    const late = vi.fn();
+    const p = poller(poll, late);
+    p.start();
+    await wait(30 * 60_000);
+    expect(late).toHaveBeenCalledTimes(1);
+    p.now();
+    await wait(60_000);
+    expect(poll).toHaveBeenCalledTimes(361);
+    p.start();
+    await wait(10_000);
+    expect(poll).toHaveBeenCalledTimes(363);
+    p.stop();
+  });
+
+  it('stops when poll() says done', async () => {
+    const poll = vi.fn(async () => true);
+    const p = poller(poll, vi.fn());
+    p.start();
+    await wait(60_000);
+    p.now();
+    expect(poll).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('stop() is final: no poll and no timer after it, even from a poll in flight', async () => {
+    let answer!: (done: boolean) => void;
+    const poll = vi.fn(() => new Promise<boolean>((done) => (answer = done)));
+    const p = poller(poll, vi.fn());
+    p.start();
+    await wait(5000);
+    p.stop();
+    answer(false);
+    await wait(0);
+    expect(vi.getTimerCount()).toBe(0);
+    p.start();
+    p.now();
+    await wait(60_000);
+    expect(poll).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('counts a rejected poll() as not done', async () => {
+    const poll = vi.fn(async (): Promise<boolean> => {
+      throw new Error('lost');
+    });
+    const late = vi.fn();
+    const p = poller(poll, late);
+    p.start();
+    await wait(10_000);
+    expect(poll).toHaveBeenCalledTimes(2);
+    expect(late).not.toHaveBeenCalled();
+    p.stop();
   });
 });
